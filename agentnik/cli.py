@@ -735,7 +735,7 @@ def terminal_session(options, root, lease, images):
         elif command == "/permissions" or command.startswith("/permissions "):
             mode = command.partition(" ")[2].strip()
             actions = "File edits in the current scope and ordinary shell commands"
-            exceptions = "MCP requests, structured Git changes, and subagent file transfers still require review."
+            exceptions = "MCP requests and structured Git changes still require review. Subagent project reads do not require approval."
             image_policy = ("Configured image generation also follows this mode and may send reference images "
                             "to the image provider without a prompt in allow-all mode.")
             if not mode:

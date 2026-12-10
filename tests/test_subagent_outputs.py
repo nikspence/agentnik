@@ -84,3 +84,36 @@ class SubagentWrites(unittest.TestCase):
                 raise ValueError('model failed')
             with patch.object(compat_tools,'request',side_effect=request):run.run(events.append)
             self.assertFalse(Path(root,'out','one','draft.txt').exists())
+
+    def test_subagents_start_without_review_but_publication_follows_file_review(self):
+        for allow in (False,True):
+            with self.subTest(allow=allow),tempfile.TemporaryDirectory() as root:
+                run=CodingRun(dict(C,stream=False),root,'Create')
+                run.configure_interaction(review_project_edits=True,shell_without_approval=True)
+                target=Path(root,'out','draft.txt')
+                tasks=[{'task':'Writing child','output_dir':'out'},'Other']
+                events=[];parent=0
+
+                def request(c,body,runtime,emit,state,*args,**kwargs):
+                    nonlocal parent
+                    text=json.dumps(body)
+                    if 'Independent coding task.' in text and not any(m['role']=='tool' for m in body['messages']):
+                        return {'role':'assistant','content':''},[ToolCall('w','write_file',{'path':'draft.txt','content':'new text'})]
+                    if 'Independent' not in text:
+                        parent+=1
+                        if parent==1:return {'role':'assistant','content':''},[ToolCall('d','delegate_subagents',{'tasks':json.dumps(tasks)})]
+                    state['text']='Done';return {'role':'assistant','content':'Done'},[]
+
+                def emit(event):
+                    events.append(event)
+                    if event['kind']=='edit_proposal':
+                        run.decide(event['fingerprint'],allow)
+
+                with patch.object(compat_tools,'request',side_effect=request):run.run(emit)
+                proposals=[e['proposal'] for e in events if e['kind']=='edit_proposal']
+                self.assertEqual(len(proposals),1)
+                self.assertEqual(proposals[0]['operation'],'subagent_publish_file')
+                self.assertIn('+new text',proposals[0]['diff'])
+                self.assertFalse(any(e['kind']=='operation_proposal' for e in events))
+                self.assertEqual(target.exists(),allow)
+                if allow:self.assertEqual(target.read_text(),'new text')

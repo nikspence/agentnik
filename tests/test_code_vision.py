@@ -263,7 +263,7 @@ class CodeVisionTests(unittest.TestCase):
             with patch.object(core,'open_request',side_effect=send):CodingRun(dict(C,stream=False),root,'Inspect').run(events.append)
             self.assertNotIn('view_image',[x['function']['name'] for x in bodies[0]['tools']])
 
-    def test_subagents_receive_only_approved_image_snapshots(self):
+    def test_subagents_receive_project_image_snapshots_without_approval(self):
         with tempfile.TemporaryDirectory() as root:
             Path(root,'slide.png').write_bytes(png());events=[];bodies=[]
             tasks=[{'task':'Review slide','images':['slide.png']},{'task':'Review outline'}]
@@ -273,12 +273,11 @@ class CodeVisionTests(unittest.TestCase):
                 if any(m.get('role')=='tool' for m in messages):return Wire(chat('Reviewed'),False)
                 if any(isinstance(m.get('content'),str) and 'Independent read-only coding analysis' in m['content'] for m in messages):return Wire(chat('Looks red'),False)
                 return Wire(chat(calls=[call('delegate_subagents',{'tasks':json.dumps(tasks)})],finish='tool_calls'),False)
-            def emit(event):
-                events.append(event)
-                if event['kind']=='operation_proposal':run.decide(event['fingerprint'],True)
-            with patch.object(core,'open_request',side_effect=send):run.run(emit)
+            run.configure_interaction(review_project_edits=True)
+            with patch.object(core,'open_request',side_effect=send),patch.object(run,'review',side_effect=AssertionError('Project images must not prompt')):
+                run.run(events.append)
             self.assertEqual(events[-1]['status'],'completed',events)
-            self.assertEqual(len([e for e in events if e['kind']=='operation_proposal']),1)
+            self.assertFalse(any(e['kind']=='operation_proposal' for e in events))
             visual=[b for b in bodies if 'data:image/png;base64,' in json.dumps(b)]
             self.assertEqual(len(visual),1);self.assertNotIn(base64.b64encode(png()).decode(),json.dumps(events))
 
@@ -324,10 +323,12 @@ class CodeVisionTests(unittest.TestCase):
             run=CodingRun(dict(C,stream=False),root,'Review',vision_enabled=True)
             replies=[Wire(chat(calls=[call('delegate_subagents',{'tasks':json.dumps(tasks)})],finish='tool_calls'),False),Wire(chat('Stopped'),False)]
             def send(c,url,body,timeout):bodies.append(copy.deepcopy(body));return replies.pop(0)
-            def emit(event):
-                events.append(event)
-                if event['kind']=='operation_proposal':
-                    picture.write_bytes(b'changed');run.decide(event['fingerprint'],True)
-            with patch.object(core,'open_request',side_effect=send):run.run(emit)
+            from agentnik.code_vision import read_image
+            def change_after_snapshot(files,path):
+                result=read_image(files,path)
+                picture.write_bytes(png()+b'changed')
+                return result
+            with patch.object(core,'open_request',side_effect=send),patch('agentnik.code_vision.read_image',side_effect=change_after_snapshot):
+                run.run(events.append)
             self.assertEqual(len(bodies),2);self.assertFalse(any(e['kind']=='subagent' for e in events))
             self.assertIn('no tasks were started',json.dumps(bodies[1]))

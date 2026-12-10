@@ -1,4 +1,5 @@
 """Isolated subagent artifacts, published only after a successful child run."""
+import hashlib
 from pathlib import Path
 from .code_limits import FULL_TEXT_BYTES
 
@@ -38,22 +39,35 @@ class StagedOutputs:
         return self._stage(relative,content.encode('utf-8'))
 
     def copy_image(self, source, relative):
-        if source not in self.images:raise ValueError('Image is not an approved snapshot')
+        if source not in self.images:raise ValueError('Image is not a supplied snapshot')
         return self._stage(relative,self.images[source])
 
     def crop_image(self, source, relative, x, y, width, height):
-        if source not in self.images:raise ValueError('Image is not an approved snapshot')
+        if source not in self.images:raise ValueError('Image is not a supplied snapshot')
         if Path(relative).suffix.lower()!='.png':raise ValueError('Cropped visual assets must use PNG')
         try: x,y,width,height=(int(value) for value in (x,y,width,height))
         except (ValueError,TypeError):raise ValueError('Crop coordinates must be integers') from None
         from PySide6.QtGui import QImage
         from PySide6.QtCore import QByteArray,QBuffer,QIODevice
         image=QImage.fromData(self.images[source])
-        if image.isNull() or x<0 or y<0 or width<=0 or height<=0 or x+width>image.width() or y+height>image.height():raise ValueError('Crop must fit inside the approved image')
+        if image.isNull() or x<0 or y<0 or width<=0 or height<=0 or x+width>image.width() or y+height>image.height():raise ValueError('Crop must fit inside the supplied image')
         data=QByteArray();buffer=QBuffer(data);buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         if not image.copy(x,y,width,height).save(buffer,'PNG'):raise ValueError('Could not encode cropped image')
         buffer.close()
         return self._stage(relative,bytes(data))
+
+    def review_proposals(self):
+        for name,data in self.entries.items():
+            path=self._path(name).relative_to(self.files.root).as_posix()
+            digest=hashlib.sha256(data).hexdigest()
+            try:
+                text=data.decode('utf-8')
+                if '\x00' in text:raise ValueError()
+                preview=''.join('+'+line for line in text.splitlines(keepends=True))
+            except (UnicodeError,ValueError):
+                preview=f'New image asset ({len(data)} bytes, SHA-256 {digest})'
+            yield {'operation':'subagent_publish_file','cwd':str(self.files.root),'path':path,
+                   'diff':f'--- /dev/null\n+++ b/{path}\n'+preview,'sha256':digest}
 
     def publish(self, check):
         from .code_agent import _EDIT_LOCK

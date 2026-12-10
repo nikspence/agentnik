@@ -579,7 +579,7 @@ class TerminalRunTests(unittest.TestCase):
             self.assertIn("Permissions: require", output.getvalue())
             self.assertIn("File edits in the current scope and ordinary shell commands normally skip approval",
                           output.getvalue())
-            self.assertIn("structured Git changes, and subagent file transfers still require review",
+            self.assertIn("structured Git changes still require review. Subagent project reads do not require approval.",
                           output.getvalue())
             self.assertIn("Configured image generation also follows this mode", output.getvalue())
             self.assertIn("Scope: machine", output.getvalue())
@@ -4156,10 +4156,9 @@ class TerminalRunTests(unittest.TestCase):
                       "proposal": {"operation": "git_commit_staged", "paths": ["note.txt"],
                                    "identity": "Fixture <fixture@example.org>", "message": "Save note",
                                    "diff": "+Reviewed note"}})
-                emit({"kind": "operation_proposal", "fingerprint": "transfer",
-                      "proposal": {"operation": "subagent_file_transfer", "path": "note.txt",
-                                   "destination": "https://example.org/v1/responses", "model": "fixture",
-                                   "task": "Review note", "payload_bytes": 4, "diff": "Note"}})
+                emit({"kind": "edit_proposal", "fingerprint": "subagent-output",
+                      "proposal": {"operation": "subagent_publish_file", "cwd": "project",
+                                   "path": "out/note.txt", "diff": "+Generated note"}})
                 self.done.wait(3)
 
             def decide(self, fingerprint, approved):
@@ -4174,10 +4173,10 @@ class TerminalRunTests(unittest.TestCase):
         run = Run()
         with contextlib.redirect_stdout(output), patch("builtins.input", side_effect=["y", "y", ""]) as prompt:
             drive_run(run)
-        self.assertEqual(run.decisions, [("edit", True), ("push", False), ("commit", True), ("transfer", False)])
+        self.assertEqual(run.decisions, [("edit", True), ("push", False), ("commit", True), ("subagent-output", False)])
         self.assertEqual(prompt.call_count, 3)
-        self.assertIn("destination: https://example.org/v1/responses", output.getvalue())
-        self.assertIn("snapshot: Note", output.getvalue())
+        self.assertIn("path: out/note.txt", output.getvalue())
+        self.assertIn("diff: +Generated note", output.getvalue())
         self.assertIn("identity: Fixture <fixture@example.org>", output.getvalue())
         self.assertIn("diff: +Reviewed note", output.getvalue())
         self.assertIn(r"+\x1b[2J", output.getvalue())

@@ -169,7 +169,7 @@ At an approval prompt, enter `/scope project` or `/scope machine` to stop the cu
 
 Structured local Git operations such as staging, creating a branch, and committing require an initial review, even in `allow-all`. At a local Git approval prompt, choose `g` to allow later structured local Git changes in this repository for the current run. This does not allow fetch or push, and the grant expires on steering or when the run ends. The terminal shows the branch or files, diff, and commit identity and message where applicable. Structured remote Git operations are not available in this preview.
 
-When a subagent needs a project file, the terminal shows the destination model and endpoint, the task, and the text snapshot or image summary. Each transfer needs explicit approval, even in `allow-all` mode.
+Subagents can start and receive bounded project-file snapshots without a separate approval. Project images still require image inspection to be enabled. Publishing new files follows the normal file approval mode.
 
 Use `/settings subagents` to see how many explicit tool rejections Agentnik remembers. After a provider or model upgrade, `/settings subagents reset` clears those records for future desktop and terminal runs. It does not change connections or session history.
 

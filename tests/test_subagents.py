@@ -89,7 +89,7 @@ class Subagents(unittest.TestCase):
                 elif protocol=='messages':self.assertEqual(sum(block.get('type')=='tool_result' for item in continuation if isinstance(item.get('content'),list) for block in item['content'] if isinstance(block,dict)),1)
                 else:self.assertEqual(sum(item.get('role')=='tool' for item in continuation),1);self.assertFalse(any(item.get('role')=='user' and isinstance(item.get('content'),list) for item in continuation))
 
-    def test_same_model_inspection_is_confined_to_approved_snapshots(self):
+    def test_same_model_inspection_is_confined_to_supplied_snapshots(self):
         from agentnik import compat_tools
         from agentnik.tools import ToolCall
         with tempfile.TemporaryDirectory() as root:
@@ -108,19 +108,18 @@ class Subagents(unittest.TestCase):
                     calls=[ToolCall('one','glob_files',{'pattern':'**/*.py'}),ToolCall('two','grep_files',{'pattern':'**/*.py','query':'find','case_sensitive':'false'}),ToolCall('three','read_file',{'path':'approved.py'}),ToolCall('four','read_file',{'path':'private.py'})]
                     return {'role':'assistant','content':''},calls
                 state['text']='Inspected';return {'role':'assistant','content':'Inspected'},[]
-            def emit(event):
-                events.append(event)
-                if event['kind']=='operation_proposal':run.decide(event['fingerprint'],True)
-            with patch.object(compat_tools,'request',side_effect=request):run.run(emit)
+            with patch.object(compat_tools,'request',side_effect=request),patch.object(run,'review',side_effect=AssertionError('Project reads must not prompt')):
+                run.run(events.append)
             self.assertEqual(events[-1]['status'],'completed',events);self.assertEqual(len(child_bodies),2)
-            payload=json.dumps(child_bodies[1]);self.assertIn('FIND THIS',payload);self.assertIn('outside the approved snapshots',payload);self.assertNotIn('private-marker',payload)
-            self.assertEqual(len([event for event in events if event['kind']=='operation_proposal']),1)
+            payload=json.dumps(child_bodies[1]);self.assertIn('FIND THIS',payload);self.assertIn('outside the supplied snapshots',payload);self.assertNotIn('private-marker',payload)
+            self.assertFalse(any(event['kind']=='operation_proposal' for event in events))
 
-    def test_same_model_subagent_file_transfer_requires_approval(self):
-        for approve in (False,True):
-            with self.subTest(approve=approve),tempfile.TemporaryDirectory() as root:
+    def test_same_model_subagents_read_project_files_in_both_approval_modes(self):
+        for require in (False,True):
+            with self.subTest(require=require),tempfile.TemporaryDirectory() as root:
                 Path(root,'a.txt').write_text('project evidence',encoding='utf-8');events=[];bodies=[];lock=threading.Lock()
-                run=CodingRun(dict(C,stream=False),root,'Analyze');run.set_shell_without_approval(True)
+                run=CodingRun(dict(C,stream=False),root,'Analyze')
+                run.configure_interaction(review_project_edits=require,shell_without_approval=not require)
                 def send(connection,url,body,timeout):
                     with lock:bodies.append(copy.deepcopy(body))
                     if 'Independent read-only coding analysis.' in json.dumps(body):return Wire(chat('Finding'),False)
@@ -128,14 +127,33 @@ class Subagents(unittest.TestCase):
                         tasks=[{'task':'Inspect','paths':['a.txt']},'Other']
                         return Wire(chat(calls=[call('delegate_subagents',{'tasks':json.dumps(tasks)})],finish='tool_calls'),False)
                     return Wire(chat('Done'),False)
-                def emit(event):
-                    events.append(event)
-                    if event['kind']=='operation_proposal':run.decide(event['fingerprint'],approve)
-                with patch.object(core,'open_request',side_effect=send):run.run(emit)
+                with patch.object(core,'open_request',side_effect=send),patch.object(run,'review',side_effect=AssertionError('Subagent reads must not prompt')):
+                    run.run(events.append)
                 self.assertEqual(events[-1]['status'],'completed',events)
                 children=[body for body in bodies if 'Independent read-only coding analysis.' in json.dumps(body)]
-                self.assertEqual(len(children),2 if approve else 0)
-                if approve:self.assertTrue(any('project evidence' in json.dumps(body) for body in children))
+                self.assertEqual(len(children),2)
+                self.assertTrue(any('project evidence' in json.dumps(body) for body in children))
+
+    def test_subagent_batch_cannot_read_protected_or_external_files_even_in_machine_scope(self):
+        for protected in ('.env','../outside.txt'):
+            with self.subTest(protected=protected),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder,'project');root.mkdir()
+                Path(root,'.env').write_text('private project marker')
+                Path(folder,'outside.txt').write_text('private external marker')
+                tasks=[{'task':'Inspect','paths':[protected]},'Other']
+                replies=[Wire(chat(calls=[call('delegate_subagents',{'tasks':json.dumps(tasks)})],finish='tool_calls'),False),
+                         Wire(chat('Done'),False)]
+                run=CodingRun(dict(C,stream=False),root,'Analyze')
+                run.configure_interaction(machine_scope=True)
+                events=[];bodies=[]
+                def send(connection,url,body,timeout):
+                    bodies.append(copy.deepcopy(body));return replies.pop(0)
+                with patch.object(core,'open_request',side_effect=send):run.run(events.append)
+                self.assertEqual(len(bodies),2)
+                self.assertIn('Cannot read requested subagent project file',json.dumps(bodies[-1]))
+                self.assertNotIn('private project marker',json.dumps(bodies))
+                self.assertNotIn('private external marker',json.dumps(bodies))
+                self.assertFalse(any(e['kind']=='subagent' for e in events))
 
     def test_same_model_subagents_respect_shared_request_budget(self):
         from agentnik.code_limits import coding_limits
@@ -338,7 +356,7 @@ class Subagents(unittest.TestCase):
 
 
 
-    def test_code_pane_displays_file_and_destination_before_approval(self):
+    def test_code_pane_displays_subagent_output_when_file_review_is_required(self):
         import os
         from unittest.mock import MagicMock
         os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
@@ -351,10 +369,10 @@ class Subagents(unittest.TestCase):
             try:
                 ident=window.repositories.put(project);session=window.repositories.session(ident);store.save(session);window.open_session(session);tab=window.tabs.currentWidget()
                 tab.job=MagicMock();tab.run_id='active'
-                proposal={'operation':'subagent_file_transfer','cwd':str(project),'path':'sample.txt','model':'selected-model','destination':'https://example.org/v1/chat/completions','child':1,'task':'Review file','diff':'Exact approved text','source_sha256':'a'*64,'payload_sha256':'b'*64,'payload_bytes':19}
-                tab.receive({'kind':'operation_proposal','run_id':'active','fingerprint':'f','proposal':proposal})
+                proposal={'operation':'subagent_publish_file','cwd':str(project),'path':'out/sample.txt','diff':'+New staged text'}
+                tab.receive({'kind':'edit_proposal','run_id':'active','fingerprint':'f','proposal':proposal})
                 self.assertFalse(tab.approval_panel.isHidden());self.assertFalse(tab.diff.isHidden())
-                self.assertIn('sample.txt',tab.approval.toPlainText());self.assertIn('https://example.org',tab.approval.toPlainText());self.assertIn('selected-model',tab.approval.toPlainText());self.assertEqual(tab.diff.toPlainText(),'Exact approved text')
+                self.assertIn('out/sample.txt',tab.approval.toPlainText());self.assertEqual(tab.diff.toPlainText(),'+New staged text')
             finally:
                 if window.tabs.currentWidget():window.tabs.currentWidget().job=None
                 window.close();app.processEvents();store.db.close()

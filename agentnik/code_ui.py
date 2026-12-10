@@ -1602,7 +1602,7 @@ class CodeTab(QWidget):
             if operation=='run_shell':self.show_advice()
             else:self.advice_label.hide()
             self.diff.setPlainText(proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
-            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','subagent_file_transfer','machine_patch_file','machine_create_file'))
+            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file'))
             if operation=='machine_patch_file':
                 text=self.tr('EDIT MACHINE FILE\nAbsolute path: {path}\nReview the full diff below.').format(**proposal)
             elif operation=='machine_create_file':
@@ -1630,8 +1630,6 @@ class CodeTab(QWidget):
             elif operation=='mcp_call':
                 text=self.tr('MCP TOOL CALL\nServer: {server}\nExecutable: {command}\nServer arguments: {server_arguments}\nTool: {tool}\n\nDescription:\n{description}\n\nInput schema:\n{schema}\n\nArguments:\n{arguments}\n\nThe server may access your data or perform external actions.').format(server=proposal['server'],command=proposal['command'],server_arguments=json.dumps(proposal['server_arguments'],ensure_ascii=True),tool=proposal['tool'],description=proposal['description'],schema=json.dumps(proposal['schema'],ensure_ascii=True,indent=2),arguments=json.dumps(proposal['arguments'],ensure_ascii=True,indent=2))
                 if proposal.get('annotations'):text+='\n\n'+self.tr('Server-supplied hints (untrusted; do not grant permissions):')+'\n'+json.dumps(proposal['annotations'],ensure_ascii=True,indent=2)
-            elif operation=='subagent_file_transfer':
-                text=self.tr('SEND PROJECT FILE TO SUBAGENT\nProject: {cwd}\nFile: {path}\nModel: {model}\nDestination: {destination}\nSubagent: {child}\nTask: {task}\nPayload: {payload_bytes} UTF-8 bytes\nSHA-256: {payload_sha256}\n\nReview the exact file text to be sent below.').format(**proposal)
             elif operation in ('git_commit','git_commit_staged'):
                 text=self.tr('GIT COMMIT\nProject: {cwd}\nFiles: {path}\nIdentity: {identity}\nParent: {head}\nMessage: {message}\nHooks and signing are disabled. Review the complete diff below.').format(**proposal)
             elif operation in ('git_stage','git_unstage'):

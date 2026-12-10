@@ -452,9 +452,6 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
                     write("Approval sends the prompt and any listed reference images to the configured image provider.")
                     fields = ("operation", "endpoint", "model", "prompt", "references",
                               "aspect_ratio", "background", "cwd", "path")
-                elif proposal.get("operation") == "subagent_file_transfer":
-                    write("Approval sends this file snapshot to the selected model for the subagent task.")
-                    fields = ("cwd", "path", "destination", "model", "child", "task", "payload_bytes", "diff")
                 elif proposal.get("operation") == "mcp_start":
                     fields = ("operation", "server", "command", "arguments", "working_directory", "environment")
                     write("The local server runs as your user and inherits the terminal environment.")
@@ -477,8 +474,7 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
                     continue
                 for field in fields:
                     if field in proposal:
-                        label = "snapshot" if field == "diff" and proposal.get("operation") == "subagent_file_transfer" else field
-                        write(f"{label}: {terminal_text(proposal[field])}")
+                        write(f"{field}: {terminal_text(proposal[field])}")
                 write("Type /steer MESSAGE to redirect the run, or /scope project|machine to stop and change scope for the next run.")
                 mcp_scope = proposal.get("operation") in MCP_APPROVAL_OPERATIONS
                 git_scope = proposal.get("operation") in LOCAL_GIT_APPROVAL_OPERATIONS
