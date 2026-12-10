@@ -26,13 +26,13 @@ class LocalSession(QObject):
     elicitation_requested = Signal(object)
     elicitation_completed = Signal(str)
 
-    def __init__(self, command, args, parent=None, env_refs=None, env_values=None, timeout_seconds=60, working_directory='',prefer_modern=True):
+    def __init__(self, command, args, parent=None, env_refs=None, env_values=None, timeout_seconds=60, working_directory='',prefer_modern=True, *, env_secrets=None):
         super().__init__(parent)
         if not isinstance(working_directory,str) or (working_directory and not os.path.isabs(working_directory)):raise ValueError('The MCP working directory must be absolute on this system.')
         self.timeout_ms=1000*server_timeout({'timeout_seconds':timeout_seconds})
         self.process = QProcess(self);self.job=None
         values=resolve_environment_references(env_refs or {}) if env_values is None else dict(env_values)
-        self.environment_secrets=[value for value in values.values() if value]
+        self.environment_secrets=list(env_secrets) if env_secrets is not None else [value for value in values.values() if value]
         if values:
             environment=QProcessEnvironment.systemEnvironment()
             for name,value in values.items():environment.insert(name,value)

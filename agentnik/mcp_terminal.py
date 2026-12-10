@@ -12,7 +12,7 @@ from .mcp_completion import completion_params, parse_completion
 from .mcp_2026 import INPUT_REQUIRED_ERROR, LEGACY_ENVELOPE_ERRORS, PROTOCOL as MODERN_PROTOCOL, parse_discovery, prepare_request
 from .mcp_prompts import PromptPages, parse_prompt_messages
 from .mcp_resources import ResourcePages, TemplatePages, expand_template, parse_resource_contents
-from .mcp_support import initialize_request, parse_initialize, resolve_environment_references, response_limit, rpc_error, server_timeout
+from .mcp_support import initialize_request, parse_initialize, resolve_server_environment, response_limit, rpc_error, server_timeout
 from .mcp_tool_preview import MAX_DETAILS, MAX_PAGES, MAX_TOOLS, contains_secret, preview_tool
 from .research import scrub
 from .tools import LimitError
@@ -37,7 +37,7 @@ class TerminalMCPBridge:
 
     def __init__(self, server):
         self.server = copy.deepcopy(server)
-        self.environment_values = resolve_environment_references(server.get("env", {}))
+        self.environment_values, self.environment_secrets = resolve_server_environment(server)
         self.process = None
         self.closed = False
         self.next_id = 1
@@ -61,7 +61,8 @@ class TerminalMCPBridge:
                     return {"error": "MCP working directory must be absolute on this system."}
                 self.process = subprocess.Popen(
                     [self.server["command"], *self.server["args"]], cwd=cwd or None,
-                    env={**os.environ, **self.environment_values}, stdin=subprocess.PIPE,
+                    env={**os.environ, **{name.upper() if os.name == "nt" else name: value
+                                         for name, value in self.environment_values.items()}}, stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
@@ -168,7 +169,7 @@ class TerminalMCPBridge:
         error = reply.get("error")
         if isinstance(error, dict) and type(error.get("code")) is int and error["code"] in LEGACY_ENVELOPE_ERRORS:
             rpc_error(reply)
-            if any(contains_secret(reply, secret) for secret in self.environment_values.values()):
+            if any(contains_secret(reply, secret) for secret in self.environment_secrets):
                 raise ValueError("MCP initialization reflected a mapped credential")
             if probe_rejected:
                 raise ValueError("The MCP server rejected both initialization protocols")
@@ -228,7 +229,7 @@ class TerminalMCPBridge:
         names = set()
         cursors = set()
         size = 0
-        secrets = self.environment_values.values()
+        secrets = self.environment_secrets
         for _ in range(MAX_PAGES):
             reply = self._rpc("tools/list", {"cursor": cursor} if cursor else {}, "tools")
             result = reply.get("result")
@@ -255,10 +256,9 @@ class TerminalMCPBridge:
         return details, True
 
     def _request(self, action, payload):
-        secrets = list(self.environment_values.values())
+        secrets = self.environment_secrets
         if action == "discover":
             info = self._initialize()
-            secrets = list(self.environment_values.values())
             self.details, more = self._catalog() if "tools" in info["capabilities"] else ([], False)
             return {**scrub(info, secrets), "tool_details": self.details, "more_tools": more,
                     "capabilities": [name for name in info["capabilities"] if name in ("tools", "resources", "prompts", "completions")],

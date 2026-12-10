@@ -109,7 +109,7 @@ def validate_servers(servers):
         if not isinstance(server,dict):raise ValueError('Invalid MCP server configuration')
         remote=server.get('transport')=='http'
         required=({'name','transport','url','credential_id','enabled'} if remote else {'name','command','args','enabled'})
-        if not required.issubset(server) or set(server)-required-({'env','timeout_seconds','working_directory'} if not remote else {'timeout_seconds','auth_type'}):raise ValueError('Invalid MCP server configuration')
+        if not required.issubset(server) or set(server)-required-({'env','env_values','env_credentials','timeout_seconds','working_directory'} if not remote else {'timeout_seconds','auth_type'}):raise ValueError('Invalid MCP server configuration')
         server_timeout(server)
         name=server['name']
         if not isinstance(name,str) or not name.strip() or len(name)>80 or name.casefold() in names:raise ValueError('MCP server names must be unique and nonempty')
@@ -128,7 +128,7 @@ def validate_servers(servers):
             if not isinstance(args,list) or len(args)>32 or any(not isinstance(arg,str) or len(arg)>2048 or '\x00' in arg for arg in args):raise ValueError('Invalid MCP argument list')
             directory=server.get('working_directory','')
             if not isinstance(directory,str) or len(directory)>2048 or any(ord(ch)<32 or ord(ch)==127 for ch in directory) or (directory and not (PurePosixPath(directory).is_absolute() or PureWindowsPath(directory).is_absolute())):raise ValueError('Invalid MCP working directory; use an absolute path')
-            validate_environment_references(server.get('env',{}))
+            validate_server_environment(server)
         if type(server['enabled']) is not bool:raise ValueError('Invalid MCP enabled state')
     return servers
 
@@ -157,6 +157,63 @@ def resolve_environment_references(mapping):
         if value is None or not value or len(value)>8192 or '\x00' in value:raise ValueError('An MCP environment variable is missing or invalid.')
         values[target]=value
     return values
+
+
+MCP_ENV_CREDENTIAL_SERVICE = 'Agentnik MCP Environment'
+
+
+def valid_environment_value(value):
+    return isinstance(value, str) and len(value) <= 8192 and '\x00' not in value
+
+
+def validate_server_environment(server):
+    names = {name.casefold() for name in validate_environment_references(server.get('env', {}))}
+    for field in ('env_values', 'env_credentials'):
+        mapping = server.get(field, {})
+        if not isinstance(mapping, dict):
+            raise ValueError('Invalid MCP environment settings')
+        for name, value in mapping.items():
+            if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,127}', name) or name.casefold() in names:
+                raise ValueError('Invalid or duplicate MCP environment variable name')
+            names.add(name.casefold())
+            if not valid_environment_value(value) or (field == 'env_credentials' and not re.fullmatch(r'[0-9a-f]{32}', value)):
+                raise ValueError('Invalid MCP environment setting')
+
+
+def resolve_server_environment(server):
+    """Return child-process overrides and the subset that must not be echoed."""
+    validate_server_environment(server)
+    sensitive = resolve_environment_references(server.get('env', {}))
+    if server.get('env_credentials'):
+        try:
+            import keyring
+            for name, ident in server['env_credentials'].items():
+                value = keyring.get_password(MCP_ENV_CREDENTIAL_SERVICE, ident)
+                if not value or not valid_environment_value(value):
+                    raise ValueError()
+                sensitive[name] = value
+        except Exception:
+            raise ValueError('A configured MCP environment credential is missing or unavailable in the credential store.') from None
+    return {**server.get('env_values', {}), **sensitive}, tuple(sensitive.values())
+
+
+def server_credentials(server):
+    """Return credential-store references, never the values."""
+    refs = {(MCP_ENV_CREDENTIAL_SERVICE, ident) for ident in server.get('env_credentials', {}).values()}
+    if server.get('credential_id'):
+        refs.add(('Agentnik', server['credential_id']))
+    return refs
+
+
+def delete_server_credentials(refs):
+    ok = True
+    for service, ident in refs:
+        try:
+            import keyring
+            keyring.delete_password(service, ident)
+        except Exception:
+            ok = False
+    return ok
 
 
 def rpc_error(message):

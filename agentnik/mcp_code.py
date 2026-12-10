@@ -5,7 +5,7 @@ import threading
 import uuid
 from PySide6.QtCore import QObject, Signal, Slot
 from .mcp_local import LocalSession
-from .mcp_support import resolve_environment_references,server_timeout
+from .mcp_support import resolve_server_environment,server_timeout
 
 
 class CodingMCPBridge(QObject):
@@ -16,10 +16,10 @@ class CodingMCPBridge(QObject):
     def __init__(self, server, config, parent=None):
         super().__init__(parent)
         self.server = copy.deepcopy(server); self.config = config
-        self.environment_values={};self.environment_error=''
+        self.environment_values={};self.environment_secrets=();self.environment_error=''
         if self.server.get('transport')!='http':
-            try:self.environment_values=resolve_environment_references(self.server.get('env',{}))
-            except ValueError:self.environment_error='A configured MCP environment variable is missing or invalid.'
+            try:self.environment_values,self.environment_secrets=resolve_server_environment(self.server)
+            except ValueError as exc:self.environment_error=str(exc)
         self.cache_scope = None;self.cache_partition=uuid.uuid4().hex
         self.session = None; self.pending = None; self.closed = False; self.identity = None; self.uncertain = False;self.elicitation_dialog=None
         self.request_signal.connect(self._dispatch); self.close_signal.connect(self.close)
@@ -61,7 +61,7 @@ class CodingMCPBridge(QObject):
             if self.session:
                 self._reply(request, {'error':'MCP session already started.'}); return
             if self.environment_error:self._reply(request, {'error':self.environment_error});return
-            try:self.session = LocalSession(self.server['command'], self.server['args'], self,env_values=self.environment_values,timeout_seconds=server_timeout(self.server),working_directory=self.server.get('working_directory',''))
+            try:self.session = LocalSession(self.server['command'], self.server['args'], self,env_values=self.environment_values,env_secrets=self.environment_secrets,timeout_seconds=server_timeout(self.server),working_directory=self.server.get('working_directory',''))
             except ValueError:self._reply(request, {'error':'MCP working directory or timeout is invalid on this system.'});return
             self.session.elicitation_enabled=True;self.session.elicitation_requested.connect(self._elicitation)
             self.session.discovered.connect(self._discovered); self.session.called.connect(self._called); self.session.ended.connect(self._ended);self.session.resources.connect(self._called);self.session.prompts.connect(self._called);self.session.progress.connect(self._progress);self.session.shutdown_finished.connect(self._cleanup);self.session.shutdown_finished.connect(lambda _result,session=self.session:session.deleteLater())

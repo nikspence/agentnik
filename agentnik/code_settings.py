@@ -254,13 +254,10 @@ def configure_mcp(store, arguments):
                 return "MCP setup cancelled."
             store.config["mcp_servers"] = validate_servers([item for item in servers if item is not selected])
             store.flush()
-            if selected.get("credential_id"):
-                import keyring
-
-                try:
-                    keyring.delete_password("Agentnik", selected["credential_id"])
-                except Exception:
-                    return "Removed saved MCP server. Its credential could not be removed from the OS store."
+            from .mcp_support import delete_server_credentials, server_credentials
+            remaining = set().union(*(server_credentials(item) for item in store.config["mcp_servers"]))
+            if not delete_server_credentials(server_credentials(selected) - remaining):
+                return "Removed saved MCP server. A credential could not be removed from the OS store."
             return "Removed saved MCP server. No server was contacted."
         updated = [dict(item, enabled=arguments[0] == "enable") if item["name"] == name else item
                    for item in servers]

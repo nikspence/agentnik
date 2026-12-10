@@ -3,7 +3,9 @@ import json
 import uuid
 from PySide6.QtCore import QProcess, QTimer, Qt
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QLineEdit,QPlainTextEdit,QCheckBox,QPushButton,QListWidget,QMessageBox,QComboBox,QDialogButtonBox,QSpinBox,QScrollArea,QWidget,QFileDialog,QInputDialog)
-from .mcp_support import MAX_OUTPUT,validate_servers,initialize_request,parse_initialize,server_timeout,DEFAULT_TIMEOUT_SECONDS,MAX_TIMEOUT_SECONDS
+from .mcp_support import (MAX_OUTPUT,validate_servers,initialize_request,parse_initialize,server_timeout,
+    DEFAULT_TIMEOUT_SECONDS,MAX_TIMEOUT_SECONDS,MCP_ENV_CREDENTIAL_SERVICE,valid_environment_value,
+    resolve_server_environment,server_credentials,delete_server_credentials)
 
 
 class MCPServers(QDialog):
@@ -21,6 +23,15 @@ class MCPServers(QDialog):
         directory_row=QHBoxLayout();directory_row.addWidget(self.working_directory);directory_row.addWidget(self.working_directory_button)
         self.transport.currentIndexChanged.connect(lambda index:(self.working_directory.setEnabled(index==0),self.working_directory_button.setEnabled(index==0)))
         form.addRow(self.tr('Name'),self.name);form.addRow(self.tr('Transport'),self.transport);form.addRow(self.tr('Executable'),self.command);form.addRow(self.tr('Arguments (JSON array)'),self.args);form.addRow(self.tr('Working directory'),directory_row);form.addRow(self.tr('Environment names (JSON object)'),self.env);form.addRow(self.tr('HTTPS URL'),self.url);form.addRow(self.tr('Bearer token'),self.token);form.addRow(self.tr('Operation timeout'),self.timeout);form.addRow('',self.enabled)
+        self.env_rows=[]
+        self.env_editor=QWidget()
+        env_layout=QVBoxLayout(self.env_editor);env_layout.setContentsMargins(0,0,0,0)
+        hint=QLabel(self.tr('Unchecked values are saved in plaintext. Check Credential to mask the value and save it in the OS credential manager.'))
+        hint.setWordWrap(True);env_layout.addWidget(hint)
+        self.env_rows_layout=QVBoxLayout();env_layout.addLayout(self.env_rows_layout)
+        add_env=QPushButton(self.tr('Add variable'));add_env.clicked.connect(lambda: self.add_environment_row());env_layout.addWidget(add_env)
+        form.insertRow(6,self.tr('Environment variables'),self.env_editor)
+        self.transport.currentIndexChanged.connect(lambda index:self.env_editor.setEnabled(index==0))
         row=QHBoxLayout();layout.addLayout(row)
         for label,handler in ((self.tr('New'),self.new),(self.tr('Save'),self.save),(self.tr('Remove'),self.remove)):
             button=QPushButton(label);button.clicked.connect(handler);row.addWidget(button)
@@ -46,7 +57,51 @@ class MCPServers(QDialog):
         path=QFileDialog.getExistingDirectory(self,self.tr('Choose MCP working directory'),self.working_directory.text())
         if path:self.working_directory.setText(path)
 
+    def add_environment_row(self, name='', value='', credential_id=''):
+        widget=QWidget();row=QHBoxLayout(widget);row.setContentsMargins(0,0,0,0)
+        key=QLineEdit(name);key.setPlaceholderText(self.tr('Variable name'));key.setAccessibleName(self.tr('Variable name'))
+        field=QLineEdit(value);field.setAccessibleName(self.tr('Variable value'))
+        credential=QCheckBox(self.tr('Credential'))
+        remove=QPushButton(self.tr('Remove'))
+        entry=(widget,key,field,credential,credential_id)
+
+        def update_mode(checked):
+            field.setEchoMode(QLineEdit.EchoMode.Password if checked else QLineEdit.EchoMode.Normal)
+            field.setPlaceholderText(self.tr('Leave blank to keep the saved credential') if checked and credential_id else self.tr('Variable value'))
+
+        def remove_row():
+            self.env_rows.remove(entry);self.env_rows_layout.removeWidget(widget);widget.hide();widget.deleteLater()
+
+        credential.toggled.connect(update_mode);credential.setChecked(bool(credential_id));update_mode(credential.isChecked())
+        remove.clicked.connect(remove_row)
+        for control in (key,field,credential,remove):row.addWidget(control)
+        self.env_rows_layout.addWidget(widget);self.env_rows.append(entry)
+
+    def load_environment_rows(self, item):
+        for widget,*_ in self.env_rows:
+            self.env_rows_layout.removeWidget(widget);widget.hide();widget.deleteLater()
+        self.env_rows.clear()
+        for name,value in item.get('env_values',{}).items():self.add_environment_row(name,value)
+        for name,ident in item.get('env_credentials',{}).items():self.add_environment_row(name,credential_id=ident)
+
+    def environment_fields(self):
+        values={};credentials={};writes={}
+        for _,key,field,credential,ident in self.env_rows:
+            name=key.text().strip();value=field.text()
+            if not name or name in values or name in credentials or not valid_environment_value(value):
+                raise ValueError(self.tr('Enter a unique variable name and a valid value for every environment row.'))
+            if credential.isChecked():
+                if value:
+                    ident=uuid.uuid4().hex
+                    writes[(MCP_ENV_CREDENTIAL_SERVICE,ident)]=value
+                if not ident:raise ValueError(self.tr('Enter a value for each new environment credential.'))
+                credentials[name]=ident
+            else:
+                values[name]=value
+        return values,credentials,writes
+
     def new(self):
+        self.load_environment_rows({})
         self.list.setCurrentRow(-1);self.name.clear();self.transport.setCurrentIndex(0);self.command.clear();self.args.setPlainText('[]');self.working_directory.clear();self.env.setPlainText('{}');self.url.clear();self.token.clear();self.timeout.setValue(DEFAULT_TIMEOUT_SECONDS);self.enabled.setChecked(True)
 
     def load_row(self,index):
@@ -64,6 +119,7 @@ class MCPServers(QDialog):
         self.tool_details.clear();self.tool_choice.clear();self.tool_result.clear();self.discovered=None
         entries=self.store.config.get('mcp_servers',[])
         if 0<=index<len(entries):
+            self.load_environment_rows(entries[index])
             item=entries[index];remote=item.get('transport')=='http';self.name.setText(item['name']);self.transport.setCurrentIndex(1 if remote else 0);self.command.setText(item.get('command',''));self.args.setPlainText(json.dumps(item.get('args',[]),ensure_ascii=False));self.working_directory.setText(item.get('working_directory',''));self.env.setPlainText(json.dumps(item.get('env',{}),ensure_ascii=False));self.url.setText(item.get('url',''));self.token.clear();self.timeout.setValue(server_timeout(item));self.enabled.setChecked(item['enabled'])
 
     def form_matches(self,item):
@@ -73,19 +129,25 @@ class MCPServers(QDialog):
                 self.enabled.isChecked()!=item['enabled'] or self.timeout.value()!=server_timeout(item)):
             return False
         if remote:return self.url.text().strip()==item['url'] and not self.token.text()
-        try:args=json.loads(self.args.toPlainText() or '[]');env=json.loads(self.env.toPlainText() or '{}')
+        try:
+            args=json.loads(self.args.toPlainText() or '[]');env=json.loads(self.env.toPlainText() or '{}')
+            values,credentials,writes=self.environment_fields()
         except (ValueError,RecursionError):return False
-        return self.command.text().strip()==item['command'] and self.working_directory.text().strip()==item.get('working_directory','') and args==item['args'] and env==item.get('env',{})
+        return (not writes and values==item.get('env_values',{}) and credentials==item.get('env_credentials',{})
+                and self.command.text().strip()==item['command'] and self.working_directory.text().strip()==item.get('working_directory','') and args==item['args'] and env==item.get('env',{}))
 
     def save(self):
+        writes={}
         try:
             entries=list(self.store.config.get('mcp_servers',[]));index=self.list.currentRow()
-            prior=entries[index] if 0<=index<len(entries) else {};old_id=prior.get('credential_id','');new_id=''
+            prior=entries[index] if 0<=index<len(entries) else {};old_id=prior.get('credential_id','')
             if self.transport.currentIndex()==1:
                 url=self.url.text().strip();token=self.token.text()
                 if token and (len(token)>4096 or any(not 33<=ord(ch)<=126 for ch in token)):raise ValueError('Bearer token must be a single visible ASCII token')
                 credential=old_id if prior.get('url')==url else ''
-                if token:credential=uuid.uuid4().hex;new_id=credential
+                if token:
+                    credential=uuid.uuid4().hex
+                    writes[('Agentnik',credential)]=token
                 item={'name':self.name.text().strip(),'transport':'http','url':url,'credential_id':credential,'enabled':self.enabled.isChecked()}
                 if credential and credential==old_id and prior.get('auth_type')=='oauth' and not token:item['auth_type']='oauth'
             else:
@@ -99,28 +161,33 @@ class MCPServers(QDialog):
                 if self.working_directory.text().strip():item['working_directory']=self.working_directory.text().strip()
                 if env:item['env']=env
                 elif not isinstance(env,dict):raise ValueError('Invalid MCP environment mappings')
+                values,credentials,writes=self.environment_fields()
+                if values:item['env_values']=values
+                if credentials:item['env_credentials']=credentials
             if self.timeout.value()!=DEFAULT_TIMEOUT_SECONDS or 'timeout_seconds' in prior:item['timeout_seconds']=self.timeout.value()
             if index<0:entries.append(item);index=len(entries)-1
             else:entries[index]=item
             validate_servers(entries)
-            if new_id:
-                import keyring
-                keyring.set_password('Agentnik',new_id,token)
-            old=self.store.config.get('mcp_servers');self.store.config['mcp_servers']=entries
-            try:self.store.flush()
+            old=self.store.config.get('mcp_servers')
+            attempted=set()
+            try:
+                if writes:
+                    import keyring
+                    for (service,ident),value in writes.items():
+                        attempted.add((service,ident))
+                        keyring.set_password(service,ident,value)
+                self.store.config['mcp_servers']=entries
+                self.store.flush()
             except Exception:
                 if old is None:self.store.config.pop('mcp_servers',None)
                 else:self.store.config['mcp_servers']=old
-                if new_id:
-                    try:keyring.delete_password('Agentnik',new_id)
-                    except Exception:pass
+                delete_server_credentials(attempted)
                 raise
-            if old_id and old_id!=item.get('credential_id',''):
-                import keyring
-                try:keyring.delete_password('Agentnik',old_id)
-                except Exception:pass
+            remaining=set().union(*(server_credentials(entry) for entry in entries))
+            cleaned=delete_server_credentials(server_credentials(prior)-remaining)
         except Exception:QMessageBox.warning(self,self.tr('MCP servers'),self.tr('Could not save the server. Check its settings and credential store.'));return
         self.populate();self.list.setCurrentRow(index);self.status.setText(self.tr('Saved. No server was started.'))
+        if not cleaned:self.status.setText(self.tr('Saved, but an old credential could not be removed from the OS credential store.'))
 
     def remove(self):
         index=self.list.currentRow();entries=list(self.store.config.get('mcp_servers',[]))
@@ -129,11 +196,10 @@ class MCPServers(QDialog):
         old=entries[:];entries.pop(index);self.store.config['mcp_servers']=entries
         try:self.store.flush()
         except OSError:self.store.config['mcp_servers']=old;QMessageBox.warning(self,self.tr('MCP servers'),self.tr('Could not save the configuration.'));return
-        if old[index].get('credential_id'):
-            import keyring
-            try:keyring.delete_password('Agentnik',old[index]['credential_id'])
-            except Exception:pass
+        remaining=set().union(*(server_credentials(entry) for entry in entries))
+        cleaned=delete_server_credentials(server_credentials(old[index])-remaining)
         self.populate();self.new()
+        if not cleaned:self.status.setText(self.tr('Removed the server, but a credential could not be removed from the OS credential store.'))
 
     def test(self):
         entries=self.store.config.get('mcp_servers',[]);index=self.list.currentRow()
@@ -147,7 +213,9 @@ class MCPServers(QDialog):
         self.tool_details.clear();self.tool_choice.clear();self.tool_result.clear();self.discovered=None
         if item.get('transport')=='http':self.test_remote(item);return
         from .mcp_local import LocalSession
-        try:self.process=LocalSession(item['command'],item['args'],self,env_refs=item.get('env',{}),timeout_seconds=server_timeout(item),working_directory=item.get('working_directory',''))
+        try:values,secrets=resolve_server_environment(item)
+        except ValueError as exc:self.status.setText(str(exc));return
+        try:self.process=LocalSession(item['command'],item['args'],self,env_values=values,env_secrets=secrets,timeout_seconds=server_timeout(item),working_directory=item.get('working_directory',''))
         except ValueError:self.status.setText(self.tr('The MCP environment or working directory is invalid on this system.'));return
         self.attach_elicitation(self.process,item['name'])
         self.discovered_config=dict(item)
