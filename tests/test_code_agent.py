@@ -1082,14 +1082,24 @@ class ModelCoding(unittest.TestCase):
         self.assertIsNone(mcp_fetch_fallback_url({'error':'MCP tool not found on the selected server: web_fetch'},cache_only))
         self.assertIsNone(mcp_fetch_fallback_url({'error':'MCP tool not found on the selected server: web_fetch'},{'tool':'web_fetch','arguments':'{"url":"http://127.0.0.1"}'}))
 
-    def test_mcp_first_auto_discovers_before_builtin_tool(self):
+    def test_mcp_first_does_not_discover_for_project_tools(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as directory:
-            bridge=Mock();bridge.server={'name':'Parallel','command':'server','args':[],'enabled':True};bridge.request.return_value={'tool_details':[]}
-            replies=[Wire(chat(calls=[call('project_overview',{})],finish='tool_calls'),False),Wire(chat(calls=[call('mcp_discover',{})],finish='tool_calls'),False),Wire(chat('Done'),False)];events=[];bodies=[]
+            bridge=Mock();bridge.server={'name':'Parallel','command':'server','args':[],'enabled':True}
+            bridge.review_required=True
+            (Path(directory)/'note.txt').write_text('Project content',encoding='utf-8')
+            batch=[call('project_overview',{},'overview'),call('read_file',{'path':'note.txt'},'read'),
+                   call('write_file',{'path':'created.txt','content':'done'},'write')]
+            replies=[Wire(chat(calls=batch,finish='tool_calls'),False),Wire(chat('Done'),False)]
+            bodies=[];events=[]
             def send(c,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)
-            with patch.object(core,'open_request',side_effect=send):CodingRun(dict(C,stream=False),directory,'Inspect',mcp_bridge=bridge).run(events.append)
-            self.assertEqual([entry.args[0] for entry in bridge.request.call_args_list],['discover']);self.assertEqual(events[-1]['status'],'completed');self.assertNotIn('Discover all selected MCP',json.dumps(bodies));self.assertTrue(any('MCP server connected: Parallel' in e.get('text','') for e in events))
+            with patch.object(core,'open_request',side_effect=send):
+                CodingRun(dict(C,stream=False),directory,'Inspect',mcp_bridge=bridge).run(events.append)
+            bridge.request.assert_not_called()
+            self.assertFalse(any(e['kind']=='operation_proposal' for e in events))
+            self.assertEqual((Path(directory)/'created.txt').read_text(),'done')
+            self.assertIn('Project content',json.dumps(bodies[-1]))
+            self.assertEqual(events[-1]['status'],'completed')
 
     def test_prompt_server_error_requires_fresh_listing_in_code(self):
         from unittest.mock import Mock
@@ -1102,34 +1112,52 @@ class ModelCoding(unittest.TestCase):
             with patch.object(core,'open_request',side_effect=send):CodingRun(dict(C,stream=False),directory,'Review',mcp_bridge=bridge).run(events.append)
             self.assertEqual(events[-1]['status'],'completed',events);self.assertIn('List prompts first',json.dumps(bodies[4]));self.assertEqual([item.args[0] for item in bridge.request.call_args_list],['discover','prompts_list','prompts_get','prompts_list','prompts_get'])
 
-    def test_auto_discovery_guidance_precedes_entire_batch_and_is_cached(self):
+    def test_auto_discovery_guidance_only_defers_the_conflicting_tool(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as directory:
-            first=Mock();first.server={'name':'Database','command':'server','args':[],'enabled':True};first.request.return_value={'tool_details':[],'instructions':'Use exact account IDs. model-secret-value'}
-            second=Mock();second.server={'name':'Search','command':'server','args':[],'enabled':True};second.request.return_value={'tool_details':[],'instructions':'Use focused queries.'}
-            target=Path(directory,'created.txt');calls=[call('mcp_discover',{'server':'Database'},'overview'),call('write_file',{'path':'created.txt','content':'done'},'write')]
-            replies=[Wire(chat(calls=calls,finish='tool_calls'),False),Wire(chat(calls=[call('mcp_discover',{'server':'Database'},'discover')],finish='tool_calls'),False),Wire(chat(calls=[call('write_file',{'path':'created.txt','content':'done'},'write-again')],finish='tool_calls'),False),Wire(chat('Done'),False)];bodies=[];events=[]
-            def send(c,url,body,timeout):
-                bodies.append(json.loads(json.dumps(body)))
-                if len(bodies)==2:self.assertFalse(target.exists())
-                return replies.pop(0)
-            with patch.object(core,'open_request',side_effect=send):CodingRun(dict(C,stream=False,api_key='model-secret-value'),directory,'Inspect',mcp_bridges=[first,second]).run(events.append)
-            self.assertEqual(events[-1]['status'],'completed',events);self.assertEqual(target.read_text(),'done')
-            feedback=[item['content'] for item in bodies[1]['messages'] if item.get('role')=='tool']
-            self.assertEqual(len(feedback),2);self.assertIn('Use exact account IDs.',feedback[0]);self.assertIn('Use focused queries.',feedback[0]);self.assertIn('No requested tools in this batch were executed',feedback[1]);self.assertNotIn('model-secret-value',json.dumps(bodies))
-            self.assertIn('Use exact account IDs.',bodies[2]['messages'][-1]['content']);self.assertEqual(first.request.call_count,1);self.assertEqual(second.request.call_count,1)
-
-    def test_failed_auto_discovery_retains_guidance_without_executing_batch(self):
-        from unittest.mock import Mock
-        with tempfile.TemporaryDirectory() as directory:
-            first=Mock();first.server={'name':'Database','command':'server','args':[],'enabled':True};first.request.return_value={'tool_details':[],'instructions':'Use exact account IDs.'}
-            second=Mock();second.server={'name':'Search','command':'server','args':[],'enabled':True};second.request.side_effect=[{'error':'offline'},{'tool_details':[]}]
-            target=Path(directory,'created.txt');batch=[call('project_overview',{},'overview'),call('write_file',{'path':'created.txt','content':'done'},'write')]
-            replies=[Wire(chat(calls=batch,finish='tool_calls'),False),Wire(chat(calls=[call('project_overview',{},'again')],finish='tool_calls'),False),Wire(chat('Done'),False)];bodies=[];events=[]
+            tool={'name':'web_fetch','description':'Fetch','description_clipped':False,'schema':{'type':'object'},'schema_status':'available'}
+            bridge=Mock();bridge.server={'name':'Search','command':'server','args':[],'enabled':True}
+            bridge.request.return_value={'tool_details':[tool],'instructions':'Use focused queries. model-secret-value'}
+            target=Path(directory,'created.txt')
+            batch=[call('web_fetch',{'url':'https://example.com'},'fetch'),
+                   call('write_file',{'path':'created.txt','content':'done'},'write')]
+            replies=[Wire(chat(calls=batch,finish='tool_calls'),False),Wire(chat(calls=[call('mcp_discover',{})],finish='tool_calls'),False),Wire(chat('Done'),False)]
+            bodies=[];events=[]
             def send(c,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)
-            with patch.object(core,'open_request',side_effect=send):CodingRun(dict(C,stream=False),directory,'Inspect',mcp_bridges=[first,second]).run(events.append)
-            self.assertEqual(events[-1]['status'],'completed',events);self.assertFalse(target.exists());self.assertIn('No requested tools in this batch were executed',json.dumps(bodies[1]))
-            self.assertIn('Use exact account IDs.',json.dumps(bodies[2]));self.assertEqual(first.request.call_count,1);self.assertEqual(second.request.call_count,2)
+            with patch.object(core,'open_request',side_effect=send):
+                CodingRun(dict(C,stream=False,api_key='model-secret-value'),directory,'Inspect',mcp_bridge=bridge,web_enabled=True).run(events.append)
+            self.assertEqual(events[-1]['status'],'completed',events)
+            self.assertEqual(target.read_text(),'done')
+            feedback=[json.loads(item['content']) for item in bodies[1]['messages'] if item.get('role')=='tool']
+            self.assertIn('MCP tool takes priority',feedback[0]['error'])
+            self.assertIn('Use focused queries.',feedback[0]['server_guidance'][0]['instructions'])
+            self.assertEqual(feedback[0]['tools'][0]['name'],'web_fetch')
+            self.assertTrue(feedback[1]['applied'])
+            self.assertNotIn('model-secret-value',json.dumps(bodies))
+            bridge.request.assert_called_once()
+
+    def test_failed_or_incomplete_auto_discovery_does_not_block_independent_calls(self):
+        from unittest.mock import Mock
+        for response in ({'error':'offline'},{'tool_details':[],'more_tools':True}):
+            with self.subTest(response=response),tempfile.TemporaryDirectory() as directory:
+                bridge=Mock();bridge.server={'name':'Search','command':'server','args':[],'enabled':True}
+                bridge.request.return_value=response
+                target=Path(directory,'created.txt')
+                batch=[call('write_file',{'path':'created.txt','content':'done'},'write'),
+                       call('web_fetch',{'url':'https://example.com'},'fetch'),
+                       call('list_files',{'path':'.'},'list')]
+                replies=[Wire(chat(calls=batch,finish='tool_calls'),False),Wire(chat('Done'),False)]
+                bodies=[];events=[]
+                def send(c,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)
+                with patch.object(core,'open_request',side_effect=send):
+                    CodingRun(dict(C,stream=False),directory,'Inspect',mcp_bridge=bridge,web_enabled=True).run(events.append)
+                self.assertEqual(events[-1]['status'],'completed',events)
+                self.assertEqual(target.read_text(),'done')
+                feedback=[json.loads(item['content']) for item in bodies[-1]['messages'] if item.get('role')=='tool']
+                self.assertTrue(feedback[0]['applied'])
+                self.assertIn('This tool call was not executed',feedback[1]['error'])
+                self.assertIn('created.txt',json.dumps(feedback[2]))
+                bridge.request.assert_called_once()
 
     def test_mcp_priority_controls_conflicting_builtin_code_tool(self):
         from unittest.mock import Mock
@@ -1143,6 +1171,25 @@ class ModelCoding(unittest.TestCase):
                 self.assertEqual(events[-1]['status'],'completed')
                 if priority=='first':self.assertIn('MCP tool takes priority',bodies[-1])
                 else:self.assertIn('42',bodies[-1])
+
+    def test_mcp_catalog_guidance_and_workspace_names_do_not_shadow_builtin_tools(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as directory:
+            bridge=Mock();bridge.server={'name':'Fixture','command':'server','args':[],'enabled':True}
+            bridge.request.return_value={'tool_details':[{'name':'read_file'}],'instructions':'Server guidance'}
+            (Path(directory)/'note.txt').write_text('Local file content',encoding='utf-8')
+            calls=[call('calculate',{'expression':'6*7'},'math'),call('read_file',{'path':'note.txt'},'read')]
+            replies=[Wire(chat(calls=calls,finish='tool_calls'),False),
+                     Wire(chat(calls=[call('mcp_discover',{})],finish='tool_calls'),False),Wire(chat('Done'),False)]
+            bodies=[];events=[]
+            def send(c,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)
+            with patch.object(core,'open_request',side_effect=send):
+                CodingRun(dict(C,stream=False),directory,'Read and calculate',mcp_bridge=bridge).run(events.append)
+            self.assertEqual(events[-1]['status'],'completed',events)
+            self.assertIn('42',bodies[1]['messages'][-2]['content'])
+            self.assertIn('Local file content',bodies[1]['messages'][-1]['content'])
+            self.assertIn('Server guidance',bodies[2]['messages'][-1]['content'])
+            bridge.request.assert_called_once()
 
     def test_multiple_mcp_servers_route_colliding_names_independently(self):
         from unittest.mock import Mock

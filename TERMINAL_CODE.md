@@ -99,7 +99,7 @@ The [validation notes](VALIDATION.md) distinguish what was tested over OpenSSH f
 
 ### Manage shared settings without the desktop
 
-Use `/connections` for saved endpoints and credentials, `/connection` and `/model` for the active session, and `/settings` for shared preferences. `/settings desktop` lists desktop-only commands such as appearance and Chat budgets when you need to configure them from SSH. Use `/permissions`, `/scope`, `/skills`, `/mcp`, and `/vision` for choices that apply to the current session. Use `/mcp priority last` to prefer built-in tools in this session, `first` to give MCP precedence, or `default` to use the shared setting. New and reopened sessions use the shared setting.
+Use `/connections` for saved endpoints and credentials, `/connection` and `/model` for the active session, and `/settings` for shared preferences. `/settings desktop` lists desktop-only commands such as appearance and Chat budgets when you need to configure them from SSH. Use `/permissions`, `/scope`, `/skills`, `/mcp`, and `/vision` for choices that apply to the current session. Use `/mcp priority last` to prefer built-in tools in this session, `first` to prefer MCP on web, calculator, or data analysis name conflicts, or `default` to use the shared setting. Filesystem, shell, and Git tools stay independent of MCP discovery. New and reopened sessions use the shared setting.
 
 Use `/connections add` for a new connection, `/connections copy NAME` to start from saved settings, or `/connections import PATH` to bring in settings from a desktop or terminal JSON export. Use `/connections export PATH` to write saved settings to a new file. Copies, imports, and exports do not include API keys. Use `/connections key NAME` to set credentials.
 

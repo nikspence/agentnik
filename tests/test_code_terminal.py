@@ -3932,10 +3932,9 @@ class TerminalRunTests(unittest.TestCase):
                 bridge.review_required = True
                 bridge.request.return_value = {"tool_details": []}
                 run = CodingRun({"url": "https://model.invalid/v1", "model": "fixture", "stream": False},
-                                root, "Read a file.", mcp_bridges=[bridge], mcp_priority="first")
-                (root / "note.txt").write_text("Reviewed fixture contents.", encoding="utf-8")
+                                root, "Calculate.", mcp_bridges=[bridge], mcp_priority="first")
                 turns = [
-                    Wire(chat(calls=[call("read_file", {"path": "note.txt"})], finish="tool_calls"), False),
+                    Wire(chat(calls=[call("calculate", {"expression": "6*7"})], finish="tool_calls"), False),
                     Wire(chat("Done."), False),
                 ]
 
@@ -3951,10 +3950,10 @@ class TerminalRunTests(unittest.TestCase):
                 self.assertEqual(bridge.request.call_count, int(approved))
                 messages = str(model.call_args.args[2]["messages"])
                 if approved:
-                    self.assertIn("Reviewed fixture contents.", messages)
+                    self.assertIn("42", messages)
                 else:
                     self.assertIn("MCP server discovery declined", messages)
-                    self.assertNotIn("Reviewed fixture contents.", messages)
+                    self.assertNotIn("42", messages)
 
     def test_terminal_mcp_run_approval_is_scoped_and_expires_in_the_engine(self):
         from unittest.mock import Mock
