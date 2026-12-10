@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from agentnik.code_agent import ProjectFiles,CodingRun
-from agentnik.project_tools import ProjectTools,ProjectToolError
+from agentnik.project_tools import PatchRecovery,ProjectTools,ProjectToolError
 from agentnik.test_reports import parse_report
 from test_code_agent import C,call
 from test_compat_tools import chat
@@ -12,6 +12,35 @@ from test_routing import Wire
 
 
 class ProjectInspection(unittest.TestCase):
+    def test_recovery_excerpt_is_bounded_and_does_not_authorize_the_unshown_tail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            name='code.txt';path=Path(folder)/name
+            target=''.join(f'line {n}\n' for n in range(20))
+            path.write_bytes(target.encode())
+            tools=ProjectTools(ProjectFiles(folder))
+            with self.assertRaises(PatchRecovery) as error:
+                tools.patch(name,target,'replacement')
+            result=error.exception.result
+            self.assertFalse(result['changed'])
+            self.assertTrue(result['current_region']['truncated'])
+            self.assertEqual(len(result['current_region']['lines']),12)
+            self.assertEqual(result['next_call']['tool'],'read_file_range')
+            self.assertEqual(path.read_bytes(),target.encode())
+            with self.assertRaises(PatchRecovery):
+                tools.patch(name,target,'replacement')
+
+    def test_text_mismatch_offers_literal_search_without_changing_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'code.txt';path.write_bytes(b'first\nrepeat\nrepeat\n')
+            tools=ProjectTools(ProjectFiles(folder))
+            for old,query in (('  first\nmissing', 'first'),('repeat','repeat')):
+                with self.subTest(old=old),self.assertRaises(PatchRecovery) as error:
+                    tools.patch('code.txt',old,'new')
+                self.assertEqual(error.exception.result['next_call'],
+                                 {'tool':'search_file','arguments':{'path':'code.txt','query':query}})
+                self.assertFalse(error.exception.result['changed'])
+            self.assertEqual(path.read_bytes(),b'first\nrepeat\nrepeat\n')
+
     def test_successive_patches_rebase_verified_ranges_without_granting_unseen_text(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'code.txt'
@@ -154,6 +183,27 @@ class TestReports(unittest.TestCase):
 
 
 class ModelToolIntegration(unittest.TestCase):
+    def test_unread_patch_returns_current_numbered_text_for_explicit_retry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'code.py';path.write_bytes(b'before\ntarget\nafter\n')
+            args={'path':'code.py','old_text':'target','new_text':'replacement'}
+            requests=[]
+            def send(connection,url,body,timeout):
+                requests.append(json.loads(json.dumps(body)))
+                if len(requests)<3:
+                    self.assertEqual(path.read_bytes(),b'before\ntarget\nafter\n')
+                    return Wire(chat(calls=[call('apply_patch',args,f'patch{len(requests)}')],finish='tool_calls'),False)
+                return Wire(chat('Done'),False)
+            events=[]
+            with patch('agentnik.core.open_request',side_effect=send):
+                CodingRun(dict(C,stream=False),folder,'Update').run(events.append)
+            result=json.loads(requests[1]['messages'][-1]['content'])
+            self.assertEqual(result['current_region']['lines'],[{'line':2,'text':'target\n'}])
+            self.assertFalse(result['changed'])
+            self.assertEqual(result['next_tool'],'apply_patch')
+            self.assertEqual(path.read_bytes(),b'before\nreplacement\nafter\n')
+            self.assertEqual(events[-1]['status'],'completed')
+
     def test_patch_applies_without_approval_and_preserves_surrounding_text(self):
             with tempfile.TemporaryDirectory() as folder:
                 path=Path(folder)/'code.py';path.write_bytes(b'before\ntarget\nafter\n');events=[]

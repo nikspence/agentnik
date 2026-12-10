@@ -6,7 +6,7 @@ import os
 import re
 import tomllib
 
-from .code_limits import PATCH_FILE_BYTES,RANGE_TEXT_BYTES,PATCH_TEXT_BYTES
+from .code_limits import FULL_TEXT_BYTES,PATCH_FILE_BYTES,RANGE_TEXT_BYTES,PATCH_TEXT_BYTES
 MAX_FILE=PATCH_FILE_BYTES
 PATCH_PREVIEW_BYTES=4096
 PATCH_PREVIEW_LINES=12
@@ -14,6 +14,12 @@ PATCH_PREVIEW_LINES=12
 
 class ProjectToolError(ValueError):
     pass
+
+
+class PatchRecovery(ProjectToolError):
+    def __init__(self, message, **recovery):
+        super().__init__(message)
+        self.result={'error':message,'changed':False,**recovery}
 
 
 class ProjectTools:
@@ -32,25 +38,53 @@ class ProjectTools:
                 if not rows:raise ProjectToolError('One line exceeds the 64 KB range budget')
                 break
             rows.append({'line':number,'text':line});size+=length;position+=len(line)
-        digest=hashlib.sha256(text.encode()).hexdigest();key=str(self.files.path(path));old=self.views.get(key,{})
+        digest=hashlib.sha256(text.encode()).hexdigest();key=str(self.files.path(path))
+        self.remember_range(key,digest,begin,position)
+        last=rows[-1]['line']
+        return {'path':path,'start_line':start,'end_line':last,'total_lines':len(lines),'lines':rows,'snapshot':digest,'truncated':last<min(end,len(lines)),'next_line':last+1 if last<len(lines) else None}
+
+    def remember_range(self,key,digest,begin,position):
+        if begin>=position:return
+        old=self.views.get(key,{})
         ranges=old.get('ranges',[]) if old.get('hash')==digest else []
         ranges=sorted([*ranges,(begin,position)]);merged=[]
         for left,right in ranges:
             if merged and left<=merged[-1][1]:merged[-1]=(merged[-1][0],max(right,merged[-1][1]))
             else:merged.append((left,right))
         self.views[key]={'hash':digest,'ranges':merged[-32:]}
-        last=rows[-1]['line']
-        return {'path':path,'start_line':start,'end_line':last,'total_lines':len(lines),'lines':rows,'snapshot':digest,'truncated':last<min(end,len(lines)),'next_line':last+1 if last<len(lines) else None}
 
     def patch(self,path,old_text,new_text):
         if not old_text or old_text==new_text or any(not isinstance(v,str) or len(v.encode())>PATCH_TEXT_BYTES or '\x00' in v for v in (old_text,new_text)):raise ProjectToolError('Supply different old/new UTF-8 text of at most 64 KB, with a nonempty exact old match')
         target=self.files.path(path);text=self.files.read(path,remember=False,max_bytes=MAX_FILE);digest=hashlib.sha256(text.encode()).hexdigest()
         index=text.find(old_text)
-        if index<0:raise ProjectToolError('Old text was not found; read the current lines again')
-        if text.find(old_text,index+1)>=0:raise ProjectToolError('Old text is ambiguous; include more surrounding text')
+        if index<0 or text.find(old_text,index+1)>=0:
+            anchor=next((line.strip()[:120] for line in old_text.splitlines() if line.strip()),'')
+            anchor=anchor.encode('utf-8')[:256].decode('utf-8',errors='ignore')
+            if anchor and len(text.encode('utf-8'))<=FULL_TEXT_BYTES:
+                action={'tool':'search_file','arguments':{'path':path,'query':anchor}}
+            else:
+                offset=text.find(anchor) if anchor else 0
+                line=text.count('\n',0,max(0,offset))+1
+                action={'tool':'read_file_range','arguments':{'path':path,'start_line':str(line),'end_line':str(line+29)}}
+            message=('Old text was not found. No edit was made. Use the next call to locate the target, then copy the exact current text.'
+                     if index<0 else 'Old text matches more than once. No edit was made. Locate the intended occurrence and read enough surrounding text to make the match unique.')
+            raise PatchRecovery(message,path=path,next_call=action)
         view=self.views.get(str(target),{})
         seen=self.files.observed.get(str(target))==digest or (view.get('hash')==digest and any(left<=index and index+len(old_text)<=right for left,right in view.get('ranges',[])))
-        if not seen:raise ProjectToolError('Read the exact target region at its current file version before patching')
+        if not seen:
+            end=index+len(old_text)
+            preview,(left,right)=self.patch_preview(text,index,end-1)
+            self.remember_range(str(target),digest,left,right)
+            if right>=end:
+                guidance={'next_tool':'apply_patch',
+                          'notice':'The returned lines count as a read of this snapshot. Review them, then resubmit the patch with path, old_text, and new_text.'}
+            else:
+                start_line=preview['start_line']+len(preview['lines'])
+                guidance={'next_call':{'tool':'read_file_range','arguments':{'path':path,'start_line':str(start_line),
+                          'end_line':str(min(start_line+999,text.count('\n',0,end-1)+1))}},
+                          'notice':'The preview does not cover the entire target. Read the remaining target lines before patching.'}
+            raise PatchRecovery('The matching region was not read at its current version. No edit was made.',
+                                path=path,snapshot=digest,current_region=preview,**guidance)
         content=text[:index]+new_text+text[index+len(old_text):]
         if len(content.encode())>MAX_FILE:raise ProjectToolError('Patched file exceeds the 10 MB budget')
         # Diff only the affected lines. Comparing the whole file can turn a tiny
