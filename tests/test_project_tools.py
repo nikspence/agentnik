@@ -12,6 +12,37 @@ from test_routing import Wire
 
 
 class ProjectInspection(unittest.TestCase):
+    def test_successive_patches_rebase_verified_ranges_without_granting_unseen_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'code.txt'
+            path.write_bytes(b'prefix\r\nfirst\r\nunseen\r\nlater\r\n')
+            tools=ProjectTools(ProjectFiles(folder))
+            tools.read_range('code.txt','2','2')
+            tools.read_range('code.txt','4','4')
+            result=tools.apply_patch(tools.patch('code.txt','first','changed\r\ninserted'))
+            self.assertEqual(result['updated_region']['lines'],[
+                {'line':2,'text':'changed\r\n'},{'line':3,'text':'inserted\r\n'}])
+            with self.assertRaises(ProjectToolError):
+                tools.patch('code.txt','unseen','not allowed')
+            tools.apply_patch(tools.patch('code.txt','inserted','refined'))
+            tools.apply_patch(tools.patch('code.txt','later','done'))
+            self.assertEqual(path.read_bytes(),b'prefix\r\nchanged\r\nrefined\r\nunseen\r\ndone\r\n')
+            path.write_bytes(path.read_bytes()+b'external')
+            with self.assertRaises(ProjectToolError):
+                tools.patch('code.txt','done','stale')
+
+    def test_successive_patches_preserve_full_read_and_recheck_at_commit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'code.txt';path.write_bytes(b'first\nsecond\n')
+            files=ProjectFiles(folder);tools=ProjectTools(files)
+            files.read('code.txt')
+            tools.apply_patch(tools.patch('code.txt','first','changed'))
+            proposal=tools.patch('code.txt','second','replacement')
+            path.write_bytes(b'changed\nsecond\nexternal\n')
+            with self.assertRaisesRegex(ValueError,'changed'):
+                tools.apply_patch(proposal)
+            self.assertEqual(path.read_bytes(),b'changed\nsecond\nexternal\n')
+
     def test_patch_diff_marks_missing_final_newlines(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'file.txt';path.write_bytes(b'old')
@@ -126,12 +157,15 @@ class ModelToolIntegration(unittest.TestCase):
     def test_patch_applies_without_approval_and_preserves_surrounding_text(self):
             with tempfile.TemporaryDirectory() as folder:
                 path=Path(folder)/'code.py';path.write_bytes(b'before\ntarget\nafter\n');events=[]
-                replies=[Wire(chat(calls=[call('read_file_range',{'path':'code.py','start_line':'2','end_line':'2'}),call('apply_patch',{'path':'code.py','old_text':'target','new_text':'replacement'},'patch')],finish='tool_calls'),False),Wire(chat('Done'),False)]
+                replies=[Wire(chat(calls=[call('read_file_range',{'path':'code.py','start_line':'2','end_line':'2'}),call('apply_patch',{'path':'code.py','old_text':'target','new_text':'replacement'},'patch')],finish='tool_calls'),False),
+                         Wire(chat(calls=[call('apply_patch',{'path':'code.py','old_text':'replacement','new_text':'final'},'followup')],finish='tool_calls'),False),Wire(chat('Done'),False)]
                 run=CodingRun(dict(C,stream=False),folder,'Patch one line')
                 def emit(event):
                     events.append(event)
-                with patch('agentnik.core.open_request',side_effect=replies):run.run(emit)
-                self.assertEqual(path.read_bytes(),b'before\nreplacement\nafter\n');self.assertEqual(events[-1]['status'],'completed');self.assertFalse(any(e['kind']=='edit_proposal' for e in events))
+                with patch('agentnik.core.open_request',side_effect=replies) as request:run.run(emit)
+                results=[json.loads(m['content']) for m in request.call_args.args[2]['messages'] if m['role']=='tool']
+                self.assertEqual(results[1]['updated_region']['lines'],[{'line':2,'text':'replacement\n'}])
+                self.assertEqual(path.read_bytes(),b'before\nfinal\nafter\n');self.assertEqual(events[-1]['status'],'completed');self.assertFalse(any(e['kind']=='edit_proposal' for e in events))
 
     def test_test_command_requires_approval_and_returns_structured_counts(self):
         for allow in (False,True):

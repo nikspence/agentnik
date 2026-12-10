@@ -8,6 +8,8 @@ import tomllib
 
 from .code_limits import PATCH_FILE_BYTES,RANGE_TEXT_BYTES,PATCH_TEXT_BYTES
 MAX_FILE=PATCH_FILE_BYTES
+PATCH_PREVIEW_BYTES=4096
+PATCH_PREVIEW_LINES=12
 
 
 class ProjectToolError(ValueError):
@@ -60,7 +62,47 @@ class ProjectTools:
         diff=''.join(line if line.endswith('\n') else line+'\n\\ No newline at end of file\n' for line in difflib.unified_diff(before.splitlines(True),after.splitlines(True),fromfile='a/'+path,tofile='b/'+path,n=0))
         diff=re.sub(r'^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@',lambda match:'@@ -'+str(int(match[1])+offset)+(match[2] or '')+' +'+str(int(match[3])+offset)+(match[4] or '')+' @@',diff,flags=re.MULTILINE)
         if len(diff.encode())>300000:raise ProjectToolError('Patch diff exceeds the activity budget')
-        return {'operation':'apply_patch','path':path,'content':content,'base':digest,'diff':diff,'cwd':str(self.files.root),'max_bytes':MAX_FILE}
+        return {'operation':'apply_patch','path':path,'content':content,'base':digest,'diff':diff,'cwd':str(self.files.root),'max_bytes':MAX_FILE,
+                'edit_start':index,'edit_end':index+len(old_text),'replacement_length':len(new_text)}
+
+    @staticmethod
+    def patch_preview(text, start, end):
+        """Show only complete lines, bounded even for very large replacements."""
+        first=text.rfind('\n',0,start)+1
+        number=text.count('\n',0,first)+1
+        rows=[];size=0;position=first
+        while position<len(text) and position<=end and len(rows)<PATCH_PREVIEW_LINES:
+            stop=text.find('\n',position)
+            stop=len(text) if stop<0 else stop+1
+            if stop-position>PATCH_PREVIEW_BYTES-size:break
+            line=text[position:stop];length=len(line.encode('utf-8'))
+            if size+length>PATCH_PREVIEW_BYTES:break
+            rows.append({'line':number+len(rows),'text':line})
+            position=stop;size+=length
+        preview={'start_line':number,'lines':rows,'truncated':position<len(text) and position<=end}
+        return preview,(first,position)
+
+    def apply_patch(self, proposal, check=lambda:None):
+        path=proposal['path'];key=str(self.files.path(path));base=proposal['base']
+        full_read=self.files.observed.get(key)==base
+        view=self.views.get(key,{})
+        ranges=view.get('ranges',[]) if view.get('hash')==base else []
+        self.files.apply(proposal,check)
+        content=proposal['content'];digest=hashlib.sha256(content.encode('utf-8')).hexdigest()
+        start,end=proposal['edit_start'],proposal['edit_end']
+        replacement_end=start+proposal['replacement_length'];delta=replacement_end-end
+        if full_read:
+            # Carry the full read as patch coverage only, not write_file authority.
+            self.views[key]={'hash':digest,'ranges':[(0,len(content))]}
+        elif ranges:
+            shifted=[]
+            for left,right in ranges:
+                if right<=start:shifted.append((left,right))
+                elif left>=end:shifted.append((left+delta,right+delta))
+                else:shifted.append((left,right+delta))
+            self.views[key]={'hash':digest,'ranges':shifted}
+        preview,_=self.patch_preview(content,start,max(start,replacement_end-1))
+        return {'applied':True,'path':path,'snapshot':digest,'updated_region':preview}
 
     def overview(self,check=lambda:None):
         root=self.files.root;pending=[(root,0)];entries=0;files=0;extensions={};sample=[];directories=[];incomplete=False

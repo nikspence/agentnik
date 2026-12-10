@@ -1977,8 +1977,7 @@ class CodingRun:
                             if self.review_project_edits and not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'edit_proposal'):
                                 raise ProjectToolError('File patch declined by the user')
                             event('output',text='Applying project patch: '+args['path']);check_project_mutation()
-                            files.apply(proposal,check_project_mutation);applied_event('patch',args['path'],proposal['diff'])
-                            result={'applied':True,'path':args['path']}
+                            result=project.apply_patch(proposal,check_project_mutation);applied_event('patch',args['path'],proposal['diff'])
                         elif call.name=='list_files':
                             try:result={'entries':files.listing(args['path'])}
                             except ValueError as exc:raise ProjectToolError(str(exc)) from None
