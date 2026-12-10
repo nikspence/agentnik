@@ -1,17 +1,17 @@
-# Agentnik v0.13.1
+# Agentnik v0.13.3
 
-Agentnik Code now has a Windows console launcher in the onedir ZIP. No separate Python installation is needed. Extract the complete archive and keep the `_internal` folder next to both executables. Open `Agentnik.exe` for the desktop, or invoke `Agentnik-Terminal.exe code` from your project terminal using the executable's full path. The ZIP is unsigned and includes a SHA-256 sidecar.
+- **Local MCP environment variables.** Set or override variables for each local command-line server. Values marked **Credential** are masked and stored in the OS credential manager. Existing environment-name mappings still work.
+- **MCP precedence stays out of workspace tools.** Project, machine, Git, and shell tools run independently of MCP discovery. **MCP First** still applies to actual conflicts with web, calculator, and data analysis tools.
+- **Fewer patch retries.** Agentnik preserves verified read ranges after its own patches, returns updated lines, and provides a suggested read or search after a rejection. External file changes still invalidate stale reads.
+- **Desktop machine scope.** The Code pane's **File scope** selector enables absolute-path file tools. Desktop machine edits and creations require review.
+- **Subagent approvals.** Starting a subagent and giving it bounded project-file snapshots no longer prompt. Publishing staged output follows the ordinary file approval mode.
+- **Local model connections.** Agentnik discovers LM Studio on its default port. Existing native Ollama Chat tabs use the current saved context limit without reopening, and Ollama Responses failures explain the server-side context setting.
 
-For a Qt-free install on Windows, macOS, or Linux:
+Install either interface on Python 3.11 or newer:
 
 ```sh
-python -m pip install "agentnik[terminal]==0.13.1"
-agentnik code
+python -m pip install "agentnik[desktop]==0.13.3"
+python -m pip install "agentnik[terminal]==0.13.3"
 ```
 
-- Press F6 during a run to stop it and choose the next run's project or machine file scope. Use `/scope project` or `/scope machine` at an approval prompt to change scope without approving the pending action. Agentnik does not replay the task.
-- Use `/steer MESSAGE` at an approval prompt to redirect a run without approving the proposal.
-- Reopened sessions restore saved MCP profile choices, not approval grants. Reviewed Git and MCP grants are limited to the current run.
-- Desktop-only settings are grouped under `/settings desktop`. Existing settings commands still work over SSH.
-
-The terminal remains a preview. The [terminal guide](https://github.com/nikspence/agentnik/blob/v0.13.1/TERMINAL_CODE.md) covers keyboard shortcuts, SSH setup, and the VS Code integrated terminal. There is no native VS Code extension yet.
+The unsigned Windows x64 ZIP includes both `Agentnik.exe` and `Agentnik-Terminal.exe`. Verify its SHA-256 sidecar, extract the complete archive, and keep the shared `_internal` directory next to both launchers. The terminal remains a preview. See the [terminal guide](https://github.com/nikspence/agentnik/blob/v0.13.3/TERMINAL_CODE.md).
