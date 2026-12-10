@@ -106,7 +106,9 @@ def validate_session(value, ident=None):
             route = data['coding_goal_route']
             require('coding_goal' in data and isinstance(route, str) and bool(re.fullmatch('[0-9a-f]{64}', route)))
         if 'coding_file_scope' in data:
-            require(data['coding_file_scope'] in ('project','machine') and 'coding_terminal_session' in data)
+            require(data['coding_file_scope'] in ('project','machine'))
+        if 'coding_context_file_scope' in data:
+            require(data['coding_context_file_scope'] in ('project','machine'))
         if 'coding_terminal_session' in data:
             from uuid import UUID
             session_id=data['coding_terminal_session']

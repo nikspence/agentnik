@@ -35,6 +35,10 @@ Project content read during a run and approved subagent snapshots can be sent to
 
 ## Review and limits
 
+Use **File scope** beside **Run** to switch between **Project** and **Machine**. Project is the default when you open or reopen a Code pane. Machine keeps the project tools and adds absolute-path tools for listing directories, inspecting file metadata, reading UTF-8 files or log tails, making exact edits, and creating files or directories. The desktop app asks you to review machine edits and creations before applying them. Machine file reads can be sent to your selected model. File scope does not change shell approvals or OS permissions.
+
+Select the scope before starting a run. To continue a previous Machine run after reopening the pane, select **Machine** again. Previous task context is not sent across scopes.
+
 Project file edits, individual file deletions, and directory creation, rename, and move proceed without per-file approval. The activity view identifies changes and includes a bounded diff excerpt for content edits. Existing files must first be read by the coding agent before content editing; Agentnik checks for changes since that read and again before applying the edit. Deletions support regular files of any size or encoding without reading their contents, and check the source metadata before deletion. If another change conflicts, the operation stops. Shell commands require approval by default; structured Git mutations retain their own approvals.
 
 When a task changes several files, a conflicting edit does not undo earlier changes. After a conflict, the agent must explicitly read the current file before attempting another edit. Cancellation does not undo changes already applied.

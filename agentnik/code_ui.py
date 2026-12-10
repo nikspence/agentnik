@@ -324,9 +324,13 @@ class CodeTab(QWidget):
         more_options.addStretch();more_options.addWidget(self.coding_context_button);more_options.addWidget(self.skills_button);more_options.addWidget(self.skills_history_button);more_options.addWidget(self.tracks_button)
         self.sources_button=QPushButton();self.sources_button.clicked.connect(self.show_sources)
         run_row=QHBoxLayout();layout.addLayout(run_row)
+        self.file_scope=QComboBox();self.file_scope.setObjectName('codeFileScope');self.file_scope.setAccessibleName(self.tr('File scope'))
+        self.file_scope.addItem(self.tr('Project'),'project');self.file_scope.addItem(self.tr('Machine'),'machine')
+        self.file_scope.setToolTip(self.tr('Project limits built-in file tools to the project. Machine adds absolute-path tools, and machine edits and creations require approval. Scope does not sandbox shell commands.'))
+        scope_label=QLabel(self.tr('File scope'));scope_label.setBuddy(self.file_scope);run_row.addWidget(scope_label);run_row.addWidget(self.file_scope)
         self.send=QPushButton(self.tr('Run'));self.send.clicked.connect(self.run_or_steer);run_row.addWidget(self.send)
         self.continue_button=QPushButton(self.tr('Continue'));self.continue_button.setObjectName('continueCodingRun');self.continue_button.setToolTip(self.tr('Start a fresh run using the saved task and recent activity. Review project state before repeating unfinished operations.'));self.continue_button.clicked.connect(self.continue_coding);run_row.addWidget(self.continue_button)
-        self.continue_button.setEnabled(self.can_continue())
+        self.file_scope.currentIndexChanged.connect(self.refresh_scope_controls);self.refresh_scope_controls()
         self.cancel_button=QPushButton(self.tr('Cancel'));self.cancel_button.setEnabled(False);self.cancel_button.clicked.connect(self.cancel);run_row.addWidget(self.cancel_button)
         self.pause_goal_button=QPushButton(self.tr('Pause goal'));self.pause_goal_button.setEnabled(False);self.pause_goal_button.clicked.connect(self.pause_goal);run_row.addWidget(self.pause_goal_button)
         run_row.addWidget(self.sources_button);self.update_sources_button()
@@ -449,7 +453,7 @@ class CodeTab(QWidget):
         row=QHBoxLayout();layout.addLayout(row)
         save=QPushButton(self.tr('Save context'));reset=QPushButton(self.tr('Use original context'));compact=QPushButton(self.tr('Compact now'))
         for control in (save,reset,compact):row.addWidget(control)
-        save.setEnabled(bool(context) or bool(resume_editor));compact.setEnabled(bool(context))
+        save.setEnabled(bool(context) or bool(resume_editor));compact.setEnabled(self.can_use_previous_context())
         def save_context():
             try:
                 secrets=self.draft_secrets();value=scrub(json.loads(original.toPlainText()),secrets)
@@ -470,7 +474,7 @@ class CodeTab(QWidget):
             if steering_editor:self.session['coding_continuation_steering']={'text':steering_value,'omitted':steering_saved['omitted'] if steering_value==steering_saved['text'] else False}
             if new_snapshot:self.session['coding_compaction']=new_snapshot
             else:self.session.pop('coding_compaction',None)
-            self.use_context.setEnabled(True);self.store.save(self.session);self.updated.emit();dialog.accept()
+            self.refresh_scope_controls();self.store.save(self.session);self.updated.emit();dialog.accept()
         def restore():summary.clear()
         def compact_now():
             if original.toPlainText()!=json.dumps(context or {'task':'','answer':''},ensure_ascii=False,indent=2):
@@ -483,7 +487,7 @@ class CodeTab(QWidget):
     def compact_coding_context(self,auto_start=False,connection=None):
         from .context_compaction import coding_summary_input,coding_snapshot,coding_digest
         from .ui import Job
-        if self.job or self._closed:return
+        if self.job or self._closed or not self.can_use_previous_context():return
         try:
             context=dict(self.session.get('coding_context') or {})
             connection=connection or self.role_connection('heavy')
@@ -492,7 +496,7 @@ class CodeTab(QWidget):
         except (ValueError,OSError) as exc:QMessageBox.warning(self,self.tr('Coding context'),str(exc));return
         token=uuid.uuid4().hex;self._compaction_token=token;self._compaction_active=True
         self.send.setEnabled(False);self.cancel_button.setEnabled(True);self.coding_context_button.setEnabled(False);self.coding_auto_compact.setEnabled(False);self.memory_button.setEnabled(False);self.notes_button.setEnabled(False);self.composer.setReadOnly(True)
-        self.mcp_choice.setEnabled(False);self.mcp_refresh.setEnabled(False);self.mcp_extra_button.setEnabled(False);self.mcp_button.setEnabled(False);self.use_context.setEnabled(False)
+        self.mcp_choice.setEnabled(False);self.mcp_refresh.setEnabled(False);self.mcp_extra_button.setEnabled(False);self.mcp_button.setEnabled(False);self.use_context.setEnabled(False);self.file_scope.setEnabled(False)
         for choice,model in self.roles.values():choice.setEnabled(False);model.setEnabled(False)
         self.record('output','Compacting previous coding context before a run; the selected model receives the previous task and answer.')
         def done(result):
@@ -1176,6 +1180,7 @@ class CodeTab(QWidget):
 
     def start_coding(self,continuation=False):
         if self.job or self._closed:return
+        if continuation and not self.can_continue():return
         try:
             from .code_agent import ProjectFiles
             from .project_skills import verify_skill_pins
@@ -1188,7 +1193,7 @@ class CodeTab(QWidget):
             if not heavy or (not prompt.strip() and not ident and not self.attachments.paths and not self.documents):raise ValueError(self.tr('Choose a model and enter a coding task, attach a file, or select a track'))
             if not prompt.strip():prompt=self.tr('Work on the selected project track. Inspect the project and report progress against its task IDs.') if ident else self.tr('Consider the attached files for this coding task.')
             if self.goal_enabled.isChecked() and len((resume or {}).get('task',prompt))>16000:raise ValueError(self.tr('Goal objectives must be at most 16,000 characters so they can be saved and resumed.'))
-            context=self.session.get('coding_context') if self.use_context.isChecked() and not continuation else None
+            context=self.session.get('coding_context') if self.use_context.isChecked() and self.can_use_previous_context() and not continuation else None
             if context:
                 from .context_compaction import coding_effective_context
                 snapshot=self.session.get('coding_compaction')
@@ -1243,14 +1248,31 @@ class CodeTab(QWidget):
             self.session['coding_goal_run_limits']=dict(run.goal_budget)
             if not resume:self.session['coding_resume']={'task':self.session['coding_goal']['objective'],'evidence':'','images':list(run.images),'documents':scrub(copy.deepcopy(run.documents),secrets)}
         self.advice_connection=advice;self.advice_destination=destination
-        self.launch(run,'Agentnik coding started. Project file changes apply without per-file approval. Shell commands '+('run without approval' if self.shell_auto.isChecked() else 'require approval')+'. Repository content goes to the selected models.')
+        notice='Agentnik coding started. Project file changes apply without per-file approval. Shell commands '+('run without approval' if self.shell_auto.isChecked() else 'require approval')+'. Repository content goes to the selected models.'
+        if self.file_scope.currentData()=='machine':
+            notice+=' '+self.tr('Machine file scope is active. Machine file reads can be sent to the model. Machine changes require approval.')
+        self.launch(run,notice)
         if not continuation:self.composer.clear()
         if options['web_enabled']:self.record('output',{'none':'Web research: public page reads only; strict navigation disables search.','google':'Web research: Google search and public page reads.','ollama':'Web research: Ollama search and public page reads.','managed':'Web research: configured search providers and public page reads.'}[options['search_provider']])
 
+    def can_use_previous_context(self):
+        return bool(self.session.get('coding_context')) and self.session.get('coding_context_file_scope','project')==self.file_scope.currentData()
+
+    def refresh_scope_controls(self):
+        matches=self.can_use_previous_context()
+        if not matches:self.use_context.setChecked(False)
+        self.use_context.setEnabled(not self.job and matches)
+        self.continue_button.setEnabled(not self.job and self.can_continue())
+        if self.session.get('coding_file_scope','project')!=self.file_scope.currentData():
+            self.continue_button.setToolTip(self.tr('Select the previous run’s file scope to continue it.'))
+        else:
+            self.continue_button.setToolTip(self.tr('Start a fresh run using the saved task and recent activity. Review project state before repeating unfinished operations.'))
+
     def can_continue(self):
+        if self.session.get('coding_file_scope','project')!=self.file_scope.currentData():return False
         state=self.session.get('code_state')
         if self.session.get('coding_last_run_goal',True) and self.session.get('coding_goal',{}).get('status')==state and state in ('limited','paused','blocked','interrupted','failed'):return bool(self.session['coding_goal'].get('objective'))
-        return state=='limited' and bool(self.session.get('coding_context'))
+        return state=='limited' and self.can_use_previous_context()
 
     def refresh_goal_status(self):
         goal=self.session.get('coding_goal')
@@ -1287,6 +1309,7 @@ class CodeTab(QWidget):
     def capture_goal_resume(self):
         self.session['coding_resume']=self.build_goal_resume();goal=self.session['coding_goal'];evidence=self.session['coding_resume']['evidence']
         self.session['coding_context']={'task':plain(goal['objective'])[:2048],'answer':plain(evidence)[-2048:]}
+        self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
 
     def continue_coding(self):
         if self.job or not self.can_continue():return
@@ -1301,7 +1324,9 @@ class CodeTab(QWidget):
         if isinstance(run,CodingRun):
             self.session.pop('coding_resume_reviewed',None)
             run.configure_interaction(shell_without_approval=self.shell_auto.isChecked(),
-                                      show_thinking=self.show_thinking.isChecked())
+                                      show_thinking=self.show_thinking.isChecked(),
+                                      machine_scope=self.file_scope.currentData()=='machine',review_machine_edits=True)
+            self.session['coding_file_scope']=self.file_scope.currentData()
             self.session['coding_subagents']=[];self.refresh_subagents()
             history=self.session.setdefault('coding_skill_history',[])
             history.append({'run_id':run.run_id,'skills':[]});self.session['coding_skill_history']=history[-32:]
@@ -1314,7 +1339,7 @@ class CodeTab(QWidget):
         self.continue_button.setEnabled(False)
         self.send.setEnabled(isinstance(run,CodingRun));self.cancel_button.setEnabled(True)
         self.coding_context_button.setEnabled(False);self.coding_auto_compact.setEnabled(False);self.memory_button.setEnabled(False);self.notes_button.setEnabled(False);self.mcp_choice.setEnabled(False);self.mcp_refresh.setEnabled(False);self.mcp_extra_button.setEnabled(False)
-        self.use_context.setEnabled(False)
+        self.use_context.setEnabled(False);self.file_scope.setEnabled(False)
         for connection,model in self.roles.values():connection.setEnabled(False);model.setEnabled(False)
         self.diff.clear();self.approval.clear();self.record('started',notice)
         self._run_started_at=time.monotonic();self.record('timing',self.tr('Started: {time}').format(time=datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S %Z')))
@@ -1576,8 +1601,15 @@ class CodeTab(QWidget):
             self.advice_fingerprint=self.pending_fingerprint if operation=='run_shell' else None
             if operation=='run_shell':self.show_advice()
             else:self.advice_label.hide()
-            self.diff.setPlainText(proposal.get('diff',''));self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','subagent_file_transfer'))
-            if operation=='mcp_start':
+            self.diff.setPlainText(proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
+            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','subagent_file_transfer','machine_patch_file','machine_create_file'))
+            if operation=='machine_patch_file':
+                text=self.tr('EDIT MACHINE FILE\nAbsolute path: {path}\nReview the full diff below.').format(**proposal)
+            elif operation=='machine_create_file':
+                text=self.tr('CREATE MACHINE FILE\nAbsolute path: {path}\nReview the full file content below.').format(**proposal)
+            elif operation=='machine_create_directory':
+                text=self.tr('CREATE MACHINE DIRECTORY\nAbsolute path: {path}').format(**proposal)
+            elif operation=='mcp_start':
                 text=self.tr('START LOCAL MCP SERVER\nServer: {server}\nExecutable: {command}\nArguments: {arguments}\nEnvironment mappings (target: source name): {environment}\n\nThis program runs with your user permissions and inherits the app environment. Mapped values are hidden. Tool descriptions and results may be sent to the selected model.').format(server=proposal['server'],command=proposal['command'],arguments=json.dumps(proposal['arguments'],ensure_ascii=True),environment=json.dumps(proposal.get('environment',{}),ensure_ascii=True))
             elif operation=='mcp_connect':
                 text=self.tr('CONNECT TO REMOTE MCP SERVER\nServer: {server}\nDestination: {url}\n\nThe server receives a discovery request and any configured credential. Tool descriptions and results may be sent to the selected model.').format(**proposal)
@@ -1665,12 +1697,14 @@ class CodeTab(QWidget):
                 resume={'task':scrub(task,secrets)[:16000],'evidence':self.bounded_continuation_evidence(evidence),'images':list(self.job.images),'documents':scrub(copy.deepcopy(self.job.documents),secrets)};self.session['coding_resume']=resume
                 context={'task':plain(resume['task'])[:2048],'answer':plain(resume['evidence'])[-2048:]}
                 self.session['coding_context']=context;self.session.pop('coding_compaction',None)
+                self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
             if event['status']=='completed' and isinstance(self.job,CodingRun):
                 self.session.pop('coding_resume',None)
                 secrets=self.draft_secrets()
                 original=(self.job.resume_context or {}).get('task',self.job.prompt)
                 context={'task':plain(scrub(original,secrets)),'answer':plain(event['text'])}
                 self.session['coding_context']=context;self.session.pop('coding_compaction',None)
+                self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
                 self.use_context.setChecked(False)
             self.stop_subagents('stopped');self.session['code_state']='limited' if event.get('limited') else event['status'];self.finish();self.record(kind,self.tr('Coding turn completed.') if event.get('response_shown') and event['status']=='completed' else event['text'])
             if event.get('usage'):self.record('usage',event['usage'])
@@ -1765,8 +1799,7 @@ class CodeTab(QWidget):
         self.approve_mcp_run.hide()
         self.send.setEnabled(True)
         self.coding_context_button.setEnabled(True);self.coding_auto_compact.setEnabled(True);self.memory_button.setEnabled(True);self.notes_button.setEnabled(True);self.mcp_choice.setEnabled(True);self.mcp_refresh.setEnabled(True);self.mcp_extra_button.setEnabled(True);self.mcp_button.setEnabled(True)
-        self.use_context.setEnabled(bool(self.session.get('coding_context')))
-        self.continue_button.setEnabled(self.can_continue())
+        self.file_scope.setEnabled(True);self.refresh_scope_controls()
         for connection,model in self.roles.values():connection.setEnabled(True);model.setEnabled(True)
 
     def pause_goal(self):

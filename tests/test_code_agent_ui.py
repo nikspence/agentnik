@@ -14,6 +14,89 @@ from test_compat_tools import chat
 from test_code_agent import C,call
 
 class CodingWorkspace(unittest.TestCase):
+    def test_desktop_machine_scope_reviews_external_changes_and_does_not_carry_context_across_scopes(self):
+        os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
+        from PySide6.QtWidgets import QApplication
+        from agentnik.code_ui import CodeTab
+        from agentnik.ui import Window
+        app=QApplication.instance() or QApplication([])
+
+        def wait_for(predicate):
+            deadline=time.monotonic()+5
+            while not predicate() and time.monotonic()<deadline:app.processEvents();time.sleep(.005)
+            self.assertTrue(predicate())
+
+        with tempfile.TemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
+            root=Path(directory).resolve();project=root/'project';project.mkdir()
+            external=root/'external.txt';external.write_text('original',encoding='utf-8')
+            new_file=root/'new.txt';new_dir=root/'new-directory'
+            store=Store(root/'data');store.config['connections']={'Main':dict(C,stream=False)};window=Window(store)
+            reopened=None
+            try:
+                ident=window.repositories.put(project);session=window.repositories.session(ident)
+                store.save(session);window.open_session(session);tab=window.tabs.currentWidget();window.show()
+                self.assertEqual(tab.file_scope.currentData(),'project')
+                tab.roles['heavy'][0].setCurrentIndex(tab.roles['heavy'][0].findData('Main'))
+                tab.file_scope.setCurrentIndex(tab.file_scope.findData('machine'));tab.shell_auto.setChecked(True)
+                tab.composer.setPlainText('Update the external fixtures')
+                calls=[call('machine_read_file',{'path':str(external)},'read'),
+                       call('machine_patch_file',{'path':str(external),'old_text':'original','new_text':'updated'},'patch'),
+                       call('machine_create_file',{'path':str(new_file),'content':'proposed content'},'create'),
+                       call('machine_create_directory',{'path':str(new_dir)},'directory')]
+                replies=[Wire(chat(calls=calls,finish='tool_calls'),False),Wire(chat('Machine-only answer'),False),
+                         Wire(chat('Project-only answer'),False)]
+                requests=[]
+                def send(connection,url,body,timeout):
+                    requests.append(json.loads(json.dumps(body)));return replies.pop(0)
+                def tool_names(request):
+                    return {item['function']['name'] for item in request['tools']}
+                with patch.object(core,'open_request',side_effect=send):
+                    tab.start_coding()
+                    wait_for(lambda:tab.pending_fingerprint is not None)
+                    self.assertIn('machine_patch_file',tool_names(requests[0]))
+                    self.assertIn('apply_patch',tool_names(requests[0]))
+                    self.assertFalse(tab.file_scope.isEnabled())
+                    self.assertEqual(external.read_text(encoding='utf-8'),'original')
+                    self.assertIn(str(external),tab.approval.toPlainText())
+                    self.assertIn('+updated',tab.diff.toPlainText())
+                    tab.approve.click()
+                    wait_for(lambda:'CREATE MACHINE FILE' in tab.approval.toPlainText())
+                    self.assertEqual(external.read_text(encoding='utf-8'),'updated')
+                    self.assertEqual(tab.diff.toPlainText(),'proposed content')
+                    self.assertFalse(new_file.exists())
+                    tab.reject.click()
+                    wait_for(lambda:'CREATE MACHINE DIRECTORY' in tab.approval.toPlainText())
+                    self.assertIn(str(new_dir),tab.approval.toPlainText())
+                    self.assertFalse(new_dir.exists())
+                    tab.approve.click()
+                    wait_for(lambda:tab.job is None)
+                    self.assertFalse(new_file.exists())
+                    self.assertTrue(new_dir.is_dir())
+                    self.assertTrue(tab.file_scope.isEnabled())
+                    saved=next(row for row in store.list_sessions() if row['id']==session['id'])
+                    self.assertEqual(saved['coding_file_scope'],'machine')
+                    self.assertEqual(saved['coding_context_file_scope'],'machine')
+                    reopened=CodeTab(window,saved)
+                    self.assertEqual(reopened.file_scope.currentData(),'project')
+                    self.assertFalse(reopened.use_context.isEnabled())
+                    saved['code_state']='limited'
+                    reopened.refresh_scope_controls()
+                    self.assertFalse(reopened.continue_button.isEnabled())
+                    reopened.file_scope.setCurrentIndex(reopened.file_scope.findData('machine'))
+                    self.assertTrue(reopened.continue_button.isEnabled())
+
+                    tab.use_context.setChecked(True)
+                    tab.file_scope.setCurrentIndex(tab.file_scope.findData('project'))
+                    self.assertFalse(tab.use_context.isEnabled())
+                    tab.composer.setPlainText('Work in the project')
+                    tab.start_coding();wait_for(lambda:tab.job is None)
+                    self.assertNotIn('machine_read_file',tool_names(requests[-1]))
+                    self.assertNotIn('Machine-only answer',json.dumps(requests[-1]))
+            finally:
+                if reopened:reopened.close()
+                with patch('agentnik.ui.confirm',return_value=True):window.close()
+                app.processEvents();store.db.close()
+
     def test_opening_active_terminal_turn_from_desktop_is_read_only(self):
         from uuid import uuid4
         from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
