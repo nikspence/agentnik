@@ -421,8 +421,13 @@ class ConnectionDialog(QDialog):
         try:
             mantle=core.direct_mantle(connection)
             text=self.tr('Model catalog: {catalog}\nInference: {inference}\nMantle catalog entries do not establish the model’s inference route. Copy the base URL and select the protocol shown on its AWS model card; routes can use /v1, /openai/v1, or /anthropic/v1. Save separate connections for different routes.').format(catalog=core.models_endpoint(connection),inference=core.endpoint(connection)) if mantle else ''
-        except ValueError:mantle=False;text=''
-        self.route_hint.setText(text);self.route_hint.setVisible(mantle)
+            if not mantle and core.ollama_endpoint(connection):
+                if core.native_ollama(connection):
+                    text=self.tr('Native Ollama: Context limit is sent to /api/chat as num_ctx. Leave it Unknown to use the Ollama default.')
+                elif connection['protocol']=='responses':
+                    text=self.tr('Ollama Responses uses the server or model context size. Select Chat Completions to send a per-request Context limit via native /api/chat.')
+        except ValueError:text=''
+        self.route_hint.setText(text);self.route_hint.setVisible(bool(text))
 
     def value(self):
         c = {k:e.text().strip() for k,e in self.fields.items()}; name = c.pop('name')
@@ -838,6 +843,9 @@ class SessionTab(QWidget):
         if same:
             if saved.get('service_tier'):c['service_tier']=saved['service_tier']
             else:c.pop('service_tier',None)
+            if self.session['mode']=='chat' and saved.get('protocol','chat')==c.get('protocol','chat'):
+                if 'context_limit' in saved:c['context_limit']=saved['context_limit']
+                else:c.pop('context_limit',None)
         if 'api_key' in self.credentials:
             c['_capability_scope']=self.credentials.setdefault('_capability_scope',uuid.uuid4().hex)
         elif same and saved.get('_capability_scope'):
@@ -1571,7 +1579,7 @@ class Window(QMainWindow):
         s = tab.session; measurements = [m['metrics'] for m in s['messages'] if 'metrics' in m] if s['mode']=='chat' else [r['result']['metrics'] for r in s['runs']]
         total_in = sum(m.get('input_tokens',0) for m in measurements); total_out = sum(m.get('output_tokens',0) for m in measurements)
         unknown = any('input_tokens' not in m or 'output_tokens' not in m or m.get('usage_complete') is False for m in measurements)
-        last = measurements[-1] if measurements else {}; context = last.get('last_input_tokens',last.get('input_tokens')); limit = last.get('context_limit') or s['connection'].get('context_limit')
+        last = measurements[-1] if measurements else {}; context = last.get('last_input_tokens',last.get('input_tokens')); limit = last.get('context_limit') or tab.active_connection().get('context_limit')
         text = self.tr('Context (last input): {current} / {limit}').format(current=number(context),limit=number(limit or None))
         if context is not None and limit: text += f' ({context/limit:.1%})'
         totals=self.tr(' tokens   ·   Total in: {incoming}   ·   Total out: {outgoing}').format(incoming=number(total_in),outgoing=number(total_out))

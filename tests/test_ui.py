@@ -56,6 +56,53 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(tab.active_connection()['service_tier'],'flex')
             finally:window.close();self.app.processEvents();store.db.close()
 
+    def test_existing_native_ollama_chat_sends_current_saved_context_limit(self):
+        from agentnik import core
+        from agentnik.storage import Store
+        from agentnik.ui import Window
+        from test_research import Response,answer
+        with tempfile.TemporaryDirectory() as root,patch('agentnik.core.discover',return_value={}),patch('agentnik.core.environment_connections',return_value={}),patch('agentnik.core.models',return_value=[]):
+            store=Store(root)
+            endpoint='http://localhost:11434'
+            native={'url':endpoint,'model':'fixture','protocol':'chat','context_limit':4096,'stream':False}
+            store.config['connections']={'Native':native,'Responses':dict(native,protocol='responses',context_limit=0)}
+            window=Window(store)
+            try:
+                window.new_session('chat','Native');tab=window.tabs.currentWidget()
+                store.config['connections']['Native']=dict(native,context_limit=32768)
+                window.reload_connections()
+                self.assertEqual(tab.session['connection']['context_limit'],4096)
+                with patch.object(core,'open_request',side_effect=lambda *a,**k:Response([answer('Done')],False)) as request:
+                    tab.composer.setPlainText('Test context');tab.submit()
+                    deadline=time.monotonic()+4
+                    while tab.job and time.monotonic()<deadline:self.app.processEvents();time.sleep(.005)
+                    self.assertIsNone(tab.job)
+                request.assert_called_once()
+                self.assertEqual(request.call_args.args[1],endpoint+'/api/chat')
+                self.assertEqual(request.call_args.args[2]['options']['num_ctx'],32768)
+                self.assertEqual(tab.session['messages'][-1]['status'],'ok')
+                window.connections['Native']['context_limit']=0
+                self.assertNotIn('options',core.chat_body(tab.active_connection(),[]))
+                window.connections['Native'].pop('context_limit')
+                self.assertNotIn('options',core.chat_body(tab.active_connection(),[]))
+                window.connections['Native'].update(context_limit=32768,protocol='responses')
+                self.assertEqual(tab.active_connection()['context_limit'],4096)
+                self.assertEqual(tab.active_connection()['protocol'],'chat')
+                window.connections['Native'].update(protocol='chat',url='http://different.example:11434')
+                self.assertEqual(tab.active_connection()['context_limit'],4096)
+            finally:window.close();self.app.processEvents();store.db.close()
+
+    def test_ollama_connection_context_hint_follows_protocol(self):
+        from agentnik.ui import ConnectionDialog
+        dialog=ConnectionDialog(None,'Ollama',{'url':'http://localhost:11434','protocol':'responses'})
+        try:
+            self.assertIn('server or model context size',dialog.route_hint.text())
+            dialog.protocol.setCurrentText('chat')
+            self.assertIn('num_ctx',dialog.route_hint.text())
+            dialog.fields['url'].setText('https://gateway.example/v1')
+            self.assertTrue(dialog.route_hint.isHidden())
+        finally:dialog.close()
+
     def test_direct_mantle_connection_displays_catalog_and_inference_routes(self):
         from agentnik.ui import ConnectionDialog
         dialog=ConnectionDialog(None,'Mantle',{'url':'https://bedrock-mantle.us-east-1.api.aws/openai/v1','protocol':'responses'})

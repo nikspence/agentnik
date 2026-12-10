@@ -75,6 +75,17 @@ class Backend:
 
 
 class ToolContracts(unittest.TestCase):
+    def test_ollama_responses_context_error_explains_native_route_without_retry(self):
+        error=core.EndpointError(400,json.dumps({'error':{'message':'exceeds the available context size (4096 tokens), try increasing it'}}))
+        for url in ('http://localhost:11434','https://gateway.example/v1'):
+            with self.subTest(url=url),patch.object(core,'open_request',side_effect=error) as request:
+                result=research.run(dict(C,url=url,protocol='responses',context_limit=32768),MESSAGES,'',lambda _:None,threading.Event(),config={'web_enabled':False})
+                self.assertEqual(result['status'],'failed')
+                request.assert_called_once()
+                self.assertTrue(request.call_args.args[1].endswith('/v1/responses'))
+                self.assertNotIn('options',request.call_args.args[2])
+                self.assertEqual('native /api/chat' in result['error'],':11434' in url)
+
     def test_registry_rejects_unknown_and_invalid_arguments_before_execution(self):
         handler=MagicMock(); registry=Registry(handler,handler)
         for name,args in [('shell',{}),('web_search','{'),('web_search',{'query':False}),('web_search',{'query':'x','api_key':'bad'}),('web_search',{'query':' '}),('web_fetch',{'url':'a'*2049})]:

@@ -78,9 +78,13 @@ def models_endpoint(c):
     return base+'/models'
 
 
-def native_ollama(c):
+def ollama_endpoint(c):
     parsed = urllib.parse.urlsplit(base_url(c['url']))
-    return c.get('protocol', 'chat') == 'chat' and (parsed.port == 11434 or parsed.hostname == 'ollama.com')
+    return parsed.port == 11434 or parsed.hostname == 'ollama.com'
+
+
+def native_ollama(c):
+    return c.get('protocol', 'chat') == 'chat' and ollama_endpoint(c)
 
 def headers(c):
     h = {'Content-Type':'application/json', 'Accept':'application/json'}
@@ -101,6 +105,16 @@ class EndpointError(ValueError):
         try: self.payload=json.loads(detail)
         except (ValueError,TypeError): self.payload={}
         super().__init__(f'HTTP {status}: {detail}')
+
+
+def ollama_responses_context_rejected(c, exc):
+    if (c.get('protocol') != 'responses' or not isinstance(exc, EndpointError)
+            or exc.status != 400 or not ollama_endpoint(c)):
+        return False
+    detail=exc.payload.get('error',exc.detail) if isinstance(exc.payload,dict) else exc.detail
+    if isinstance(detail,dict):detail=detail.get('message','')
+    if not isinstance(detail,str):return False
+    return bool(re.search(r'exceeds the available context size|prompt is longer than the context length|maximum context length|context_length_exceeded',detail,re.IGNORECASE))
 
 
 def open_request(c, url, body=None, timeout=120):

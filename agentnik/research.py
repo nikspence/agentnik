@@ -447,6 +447,8 @@ def run_managed(c,messages,key,emit,cancel,limits=None,run_id=None,backend=None,
         if state['failure']['kind']=='unsupported': state['capability_state']='unsupported'
         result['status']='failed'
         result['error']=str(exc)[:1000]
+        if core.ollama_responses_context_rejected(c,exc):
+            result['error']+='\nOllama Responses uses the server or model context setting. For a per-request Context limit, open a Chat with an Ollama Chat Completions connection (native /api/chat).'
         if requested==1 and not state['exchanges'] and str(exc).startswith('HTTP 400: '):
             try: provider_error=json.loads(str(exc)[10:]).get('error','')
             except (ValueError,AttributeError): provider_error=''
