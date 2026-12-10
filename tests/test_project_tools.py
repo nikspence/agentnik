@@ -197,6 +197,12 @@ class ModelToolIntegration(unittest.TestCase):
             events=[]
             with patch('agentnik.core.open_request',side_effect=send):
                 CodingRun(dict(C,stream=False),folder,'Update').run(events.append)
+            tools={tool['function']['name']:tool['function'] for tool in requests[0]['tools']}
+            description=tools['apply_patch']['description']
+            self.assertIn('read_file_range({"path":"app.py","start_line":"12","end_line":"12"})',description)
+            self.assertIn('apply_patch({"path":"app.py","old_text":"count = 1","new_text":"count = 2"})',description)
+            self.assertIn('Search results, outlines, and shell output do not count as reads',description)
+            self.assertEqual(tools['apply_patch']['parameters']['required'],['path','old_text','new_text'])
             result=json.loads(requests[1]['messages'][-1]['content'])
             self.assertEqual(result['current_region']['lines'],[{'line':2,'text':'target\n'}])
             self.assertFalse(result['changed'])
