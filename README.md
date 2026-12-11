@@ -29,7 +29,7 @@ To install both interfaces in the same environment, run `python -m pip install "
 
 ## Windows download without Python
 
-Download the [v0.13.3 Windows x64 ZIP](https://github.com/nikspence/agentnik/releases/tag/v0.13.3), verify the SHA-256 sidecar, and extract the entire archive. Open `Agentnik.exe` for the desktop. To start Code from a project folder, invoke the console launcher by its full path in PowerShell:
+Download the [v0.13.4 Windows x64 ZIP](https://github.com/nikspence/agentnik/releases/tag/v0.13.4), verify the SHA-256 sidecar, and extract the entire archive. Open `Agentnik.exe` for the desktop. To start Code from a project folder, invoke the console launcher by its full path in PowerShell:
 
 ```powershell
 & "C:\path\to\Agentnik\Agentnik-Terminal.exe" code
