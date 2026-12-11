@@ -1,0 +1,55 @@
+name: Verify and attest the v0.13.4 PyPI files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  attest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: python-distributions
+          run-id: '48799344347'
+          github-token: ${{ github.token }}
+          path: distributions
+      - name: Match the original build files to the public PyPI release
+        run: |
+          cd distributions
+          sha256sum --strict --check <<'EOF'
+          46d9de9aa30ae8275b322bad0d04b52f6c34e88649bc96993ac2714b1d392750  agentnik-0.13.4-py3-none-any.whl
+          831bdecad33d46f31f53fe3d0c87a64e9c5f8752c82f873b8d394ec9aeddb45e  agentnik-0.13.4.tar.gz
+          EOF
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          with urlopen("https://pypi.org/pypi/agentnik/0.13.4/json", timeout=30) as response:
+              release = json.load(response)
+          files = {f["filename"]: f["digests"]["sha256"] for f in release["urls"]}
+          assert set(files) == {"agentnik-0.13.4-py3-none-any.whl", "agentnik-0.13.4.tar.gz"}
+          for filename, expected in files.items():
+              assert hashlib.sha256(Path(filename).read_bytes()).hexdigest() == expected, filename
+          PY
+      - name: Sign the retrospective digest record
+        uses: actions/attest@v4
+        with:
+          subject-path: distributions/agentnik-0.13.4*
+          predicate-type: https://github.com/nikspence/agentnik/attestations/pypi-file-match/v1
+          predicate: |
+            {
+              "sourceTag": "v0.13.4",
+              "sourceCommit": "f4e96c666b14fac272d41d680df7359b30ea1f63",
+              "originalBuildRun": "https://github.com/nikspence/agentnik/actions/runs/48799344347",
+              "originalBuildArtifactId": 16528143632,
+              "publishedRelease": "https://pypi.org/project/agentnik/0.13.4/",
+              "claim": "The subject digests match both the original GitHub Actions build artifact and the public PyPI release. This is a retrospective comparison, not a PyPI Trusted Publishing attestation."
+            }

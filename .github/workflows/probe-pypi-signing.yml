@@ -1,0 +1,27 @@
+name: Probe PyPI attestation signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rekor: [1, 2]
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Sign a probe without uploading a package
+        env:
+          REKOR_VERSION: ${{ matrix.rekor }}
+        run: |
+          python -m pip install 'sigstore>=4,<5'
+          printf '{"purpose":"Agentnik transparency-log write probe"}\n' > predicate.json
+          printf 'Agentnik signing probe for run %s\n' "$GITHUB_RUN_ID" > probe.txt
+          python -m sigstore attest --rekor-version "$REKOR_VERSION" --predicate predicate.json --predicate-type https://github.com/nikspence/agentnik/attestations/signing-probe/v1 probe.txt
