@@ -94,7 +94,7 @@ class PageRetrieval(unittest.TestCase):
     def test_chat_and_code_receive_provider_page_without_inference_replay(self):
         config={};research.set_capability(config,C,'configured','fixture');source=[Source('','Docs','https://example.com/','Provider page','now',backend='configured-page-api')]
         specs=[{'id':'configured','kind':'firecrawl','name':'Firecrawl','key':'fixture-key'}]
-        def failed(*args,**kwargs):raise web.FilteredPageError('filtered')
+        def failed(*args,**kwargs):raise core.EndpointError(404,'{}')
         with patch.object(core,'open_request',side_effect=[Response([answer('',[call('web_fetch',{'url':'https://example.com/'})])]),Response([answer()])]) as model,patch.object(web.PublicWeb,'fetch',side_effect=failed),patch.object(web.socket,'getaddrinfo',return_value=PUBLIC),patch('agentnik.page_fetch.provider_page',return_value=source):
             result=research.run(C,MESSAGES,'',lambda _:None,threading.Event(),config=config,policy='Agentnik only',backends=specs)
         self.assertEqual(result['status'],'ok');self.assertEqual(model.call_count,2)

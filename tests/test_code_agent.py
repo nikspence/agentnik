@@ -1663,6 +1663,50 @@ class ModelCoding(unittest.TestCase):
                 outputs=[json.loads(m['content']) for m in bodies[-1]['messages'] if m.get('role')=='tool'];self.assertIn('do not retry',outputs[2]['error'].lower());self.assertIn('do not retry',outputs[3]['error'].lower());self.assertNotIn('private-key',json.dumps(events));self.assertTrue(any('Further searches are disabled' in e.get('text','') for e in events))
                 if isinstance(error,core.EndpointError):self.assertTrue(any('HTTP 403' in e.get('text','') for e in events))
 
+    def test_web_fetch_failure_returns_feedback_and_coding_continues(self):
+        from agentnik.tools import LimitError
+        from agentnik.web import FilteredPageError
+        failures=[
+            (core.EndpointError(404,'private response'), 'HTTP 404'),
+            (core.EndpointError(403,'private response'), 'Do not retry or bypass'),
+            (FilteredPageError('private response'), 'Do not retry or bypass'),
+            (ConnectionError('private response'), 'network or connection error'),
+            (LimitError('Page response byte limit reached'), None),
+        ]
+        for failure,feedback in failures:
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
+                bodies=[];events=[]
+                replies=[
+                    Wire(chat(calls=[call('web_fetch',{'url':'https://example.com/docs'},'fetch'),
+                                     call('project_overview',{},'overview')],finish='tool_calls'),False),
+                    Wire(chat(calls=[call('list_files',{'path':'.'},'local')],finish='tool_calls'),False),
+                    Wire(chat('Continued with the project files'),False),
+                ]
+                def send(c,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)
+                with patch('agentnik.code_agent.PublicWeb') as reader,patch('agentnik.page_fetch.provider_page') as provider,patch.object(core,'open_request',side_effect=send):
+                    reader.return_value.fetch.side_effect=failure
+                    # Exercise a configured provider for the explicit filter case.
+                    backends=[{'id':'exa','kind':'exa','name':'Exa','key':'private-key'}] if isinstance(failure,FilteredPageError) else []
+                    CodingRun(dict(C,stream=False),directory,'Review project',web_enabled=True,
+                              web_backends=backends,search_provider='managed' if backends else 'none').run(events.append)
+                    reader.return_value.fetch.assert_called_once()
+                    provider.assert_not_called()
+                if feedback is None:
+                    self.assertEqual(events[-1]['status'],'failed')
+                    self.assertTrue(events[-1]['limited'])
+                    self.assertEqual(len(bodies),1)
+                    continue
+                self.assertEqual(events[-1]['status'],'completed')
+                self.assertEqual(len(bodies),3)
+                tool_outputs={m['tool_call_id']:json.loads(m['content']) for m in bodies[1]['messages'] if m.get('role')=='tool'}
+                self.assertIn(feedback,tool_outputs['fetch']['error'])
+                self.assertEqual(tool_outputs['fetch']['sources'],[])
+                self.assertIn('overview',tool_outputs)
+                self.assertNotIn('error',tool_outputs['overview'])
+                self.assertEqual(bodies[2]['messages'][-1]['tool_call_id'],'local')
+                self.assertNotIn('private response',json.dumps([bodies,events]))
+                self.assertTrue(any(feedback in e.get('text','') for e in events))
+
     def test_keyless_fetch_only_exposes_no_search_tool(self):
         from agentnik.tools import Source
         with tempfile.TemporaryDirectory() as directory:

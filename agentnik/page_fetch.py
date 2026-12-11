@@ -58,14 +58,15 @@ def provider_page(spec,url,runtime,transport=None):
 
 
 class PageFetcher:
-    def __init__(self,specs,direct=None,allow_external=True):
+    def __init__(self,specs,direct=None,allow_external=True,*,allow_filtered_fallback=True):
         self.direct=direct or PublicWeb();self.allow_external=allow_external
+        self.allow_filtered_fallback=allow_filtered_fallback
         self.specs=[dict(spec) for spec in specs if spec.get('kind') in FETCH_KINDS]
 
     def fetch(self,url,runtime):
         try:return self.direct.fetch(url,runtime)
         except (FilteredPageError,ssl.SSLError,ConnectionResetError,ConnectionRefusedError) as exc:
-            if not self.allow_external:raise
+            if not self.allow_external or isinstance(exc,FilteredPageError) and not self.allow_filtered_fallback:raise
             direct_error=exc
         except EndpointError as exc:
             if not self.allow_external or exc.status not in (404,410,429,503):raise

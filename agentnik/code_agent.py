@@ -22,7 +22,7 @@ from .tools import Limits,Runtime,Registry,DEFINITIONS,ToolCall,ToolResult,Sourc
 from .code_limits import coding_limits,FULL_TEXT_BYTES
 from .mcp_fallback import mcp_fetch_fallback_urls,mcp_fetch_fallback_url
 from .mcp_bridge import CodeMCPBridge
-from .web import OrderedSearch,GoogleWeb,PublicWeb
+from .web import OrderedSearch,GoogleWeb,PublicWeb,FilteredPageError
 from .page_fetch import PageFetcher
 from .research import scrub
 from . import shell
@@ -922,7 +922,7 @@ class CodingRun:
             if self.web_enabled:
                 fetcher=PublicWeb(include_links=True)
                 service=OrderedSearch(self.web_backends) if self.search_provider in ('ollama','managed') else GoogleWeb() if self.search_provider=='google' else None
-                page_reader=PageFetcher(self.web_backends,direct=fetcher,allow_external=self.search_provider!='none')
+                page_reader=PageFetcher(self.web_backends,direct=fetcher,allow_external=self.search_provider!='none',allow_filtered_fallback=False)
                 search_fn=service.search if service else None
                 if service and self.search_provider=='google':
                     def search_fn(query,runtime):
@@ -1768,21 +1768,36 @@ class CodingRun:
                                 sources=None
                             else:
                                 try:sources=runtime.wait(lambda:web_registry.handlers[call.name](runtime=runtime,**args));runtime.check()
+                                except (LimitError,InterruptedError):raise
                                 except ResearchError as exc:
-                                    if call.name=='web_search' and isinstance(exc,AccessError):
+                                    if call.name=='web_search' and isinstance(exc,(AccessError,FilteredPageError)):
                                         search_access_blocked=True;sources=None
                                         blocked='Search was blocked by an access restriction. Do not retry or bypass it; use existing sources and continue with other work.'
                                         event('output',text='Search was blocked by an access restriction. Further searches are disabled for this run; existing sources and other work remain available.')
                                     else:
                                         unavailable=('Google Search blocked the request or requires a browser challenge','Google Search returned no recognizable results or requires a browser challenge','Google Search returned an unsupported response')
-                                        if call.name!='web_search' or self.search_provider not in ('google','managed','ollama') or str(exc) not in unavailable:raise
-                                        google_unavailable=True;sources=None
-                                        event('output',text='Google search is unavailable; direct public page reads remain available.')
+                                        sources=None
+                                        if isinstance(exc,(AccessError,FilteredPageError)):
+                                            blocked='Web access was blocked. Do not retry or bypass the restriction. Use local files or existing sources.'
+                                        elif call.name=='web_search' and self.search_provider in ('google','managed','ollama') and str(exc) in unavailable:
+                                            google_unavailable=True
+                                            event('output',text='Google search is unavailable; direct public page reads remain available.')
+                                        else:
+                                            blocked='Web lookup did not return usable evidence. Continue with local files or existing sources.'
                                 except core.EndpointError as exc:
-                                    if call.name!='web_search' or exc.status!=403:raise
-                                    search_access_blocked=True;sources=None
-                                    blocked='Search provider denied access (HTTP 403). Do not retry or bypass the restriction; use existing sources and continue with other work.'
-                                    event('output',text='Search provider denied access (HTTP 403). Further searches are disabled for this run; existing sources and other work remain available.')
+                                    sources=None
+                                    if exc.status in (401,403,407,451):
+                                        blocked=f'Web access was denied (HTTP {exc.status}). Do not retry or bypass the restriction. Use local files or existing sources.'
+                                        if call.name=='web_search':
+                                            search_access_blocked=True
+                                            event('output',text=f'Search provider denied access (HTTP {exc.status}). Further searches are disabled for this run; existing sources and other work remain available.')
+                                    elif exc.status in (404,410):
+                                        blocked=f'Web resource not found or no longer available (HTTP {exc.status}). Check the lookup target or use local files or existing sources.'
+                                    else:
+                                        blocked=f'Web lookup failed (HTTP {exc.status}). Continue with local files or existing sources.'
+                                except OSError:
+                                    sources=None
+                                    blocked='Web lookup failed because of a network or connection error. Continue with local files or existing sources.'
                             if sources is None:
                                 result=ToolResult(call.id,call.name,error=blocked).wire();research_action=None
                             else:
