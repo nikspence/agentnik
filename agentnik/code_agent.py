@@ -709,6 +709,7 @@ class CodingRun:
         self.review_machine_edits=None
         self.machine_scope=False
         self.trusted_project=True
+        self.trusted_root_identity=None
         self.review_web_egress=False
         self.mixed_research=False
 
@@ -772,9 +773,11 @@ class CodingRun:
 
     def configure_interaction(self, *, shell_without_approval=False, review_project_edits=False,
                               stream_activity=False, show_thinking=False, machine_scope=False,
-                              review_machine_edits=None, trusted_project=True, review_web_egress=False):
+                              review_machine_edits=None, trusted_project=True, review_web_egress=False,
+                              trusted_root_identity=None):
         """Set a client's initial review, scope and display policies before starting."""
         self.trusted_project = trusted_project
+        self.trusted_root_identity = trusted_root_identity if trusted_project else None
         self.review_web_egress = review_web_egress
         self.mixed_research = review_web_egress and self.web_enabled
         self.review_project_edits = review_project_edits or not trusted_project or self.mixed_research
@@ -946,6 +949,9 @@ class CodingRun:
         steering_batch=[];steering_submitted=False
         try:
             files=ProjectFiles(self.root);project=ProjectTools(files);c=self.connection;native=core.native_ollama(c);protocol=c.get('protocol','chat')
+            if self.trusted_root_identity is not None and files.root_identity!=self.trusted_root_identity:
+                event('finished',status='failed',text='The project folder changed after trust was granted. Review the new folder and grant trust again.',usage=usage_text())
+                return
             available_tools=list(TOOLS)
             machine_observed={}
             if self.machine_scope:

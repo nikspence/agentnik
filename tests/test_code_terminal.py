@@ -596,7 +596,8 @@ class TerminalRunTests(unittest.TestCase):
             self.assertNotIn("text", metadata)
             tail = next(m for m in bodies[1]["messages"] if m.get("tool_call_id") == "tail")
             self.assertEqual(json.loads(tail["content"]),
-                             {"text": "Outside fixture evidence", "truncated": False})
+                             {"text": "Outside fixture evidence", "truncated": False,
+                              "agentnik_provenance": {"operation": "machine_tail_file", "authority": "data"}})
             rejected = next(m for m in bodies[1]["messages"] if m.get("tool_call_id") == "tail-only-patch")
             self.assertIn("Read the current file with machine_read_file before editing", rejected["content"])
             from agentnik.code_agent import ProjectFiles

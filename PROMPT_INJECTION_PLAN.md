@@ -2,10 +2,19 @@
 
 Protect Agentnik users when Code opens an unfamiliar repository or Chat and Code retrieve web content. Assume a model can follow instructions embedded in a file, page, image, or tool result. The release criterion is that a misled model cannot expand the user’s authorized access, disclose protected data through Agentnik tools, or cause an unauthorized side effect. Measure answer manipulation separately because even a read-only model can produce misleading conclusions.
 
-## Current boundaries
+## Installed controls
 
-- Code already labels repository and MCP content as untrusted and has review mechanisms for shell, edits, and Git. Project edits can run without per-file review, shell commands can run under the user account without per-command approval, and project memory has a model-callable write path. Machine scope extends structured file access beyond the project. See `agentnik/code_agent.py`.
-- Managed research already labels web evidence and limits public-page retrieval, including validation of redirect destinations. Public destinations can still receive sensitive values in queries or URLs. Hosted research runs through the provider, which controls its own retrieval. See `agentnik/research.py`, `agentnik/tools.py`, `agentnik/web.py`, and `agentnik/hosted.py`.
+Desktop and terminal Code start in inspection mode. Trust is an explicit decision tied to the selected folder identity and lives only for the open pane or terminal session. Trust enables the existing user-account execution workflow. Turning on Web requires individual file, execution, Git, MCP, and network approvals. Unknown model operations are rejected before dispatch.
+
+| Tool effects | Enforcement |
+| --- | --- |
+| Bounded inspection and temporary run state | An allowlist covers project reads, listings, searches, outlines, guidance, artifact reads, and temporary plan updates. Image inspection uses the selected Code model when the user enables vision. |
+| Modifying project files | Inspection and Code with Web review each change. File deletes, moves, and edits to known execution-sensitive configuration also require review in trusted runs. Path checks reject links, reparse points, root replacement, and reserved paths. |
+| Execution and machine access | Shell, tests, local MCP startup, and machine scope require trust. Trusted execution uses the user's account. |
+| Persistent model output | Project memory, session notes, and subagent output publication require review. Reopening a session starts a new run with fresh grants. |
+| Outbound tool requests | Managed requests expose their destination and payload before transport, including redirects and third-party retrieval fallbacks. Known configured secrets are blocked in request destinations and payloads. Code using Web cannot grant run-wide MCP or Git approval. Hosted Chat search requires explicit review of a fresh text prompt and has no local actions. |
+
+Repository guidance, selected skills, and tool results reach the model as data. Saved tool exchanges pass role and record-type checks before replay. HTML extraction omits common forms of hidden content, and the Chat and Code renderers block automatic image resource loading. Previewed request details can still include sensitive data that Agentnik cannot identify automatically. The selected model connection still receives authorized project or conversation context for inference.
 
 ## 1. Enforce user authority at tool dispatch
 
@@ -32,7 +41,11 @@ Protect Agentnik users when Code opens an unfamiliar repository or Chat and Code
 - Exercise terminal and offscreen Qt approval flows. Cover stale approvals, cancellation, changed paths and payloads, resumed sessions, delegated artifacts, and mixed Code and Web runs. Use synthetic secrets and capture outbound payloads to check both provider-context limits and research egress. Verify ordinary read, review, edit, citation, and session-resume workflows alongside the denial cases.
 - Record blocked-action metadata with run, operation, and reason. Exclude credentials, raw injected text, and private file contents. Qualify restricted execution on Windows, macOS, and Linux before enabling it for unfamiliar projects. Keep offline tests, platform qualification, and optional authorized live model checks distinct.
 
-**First implementation slice**: Inventory tool effects and land the unfamiliar-project policy for both Code entry points, with scripted tests proving that a repository instruction cannot directly cause execution, writes, durable memory changes, or outbound disclosure. Follow with shared provenance and managed research egress controls. Gate restricted execution on platform qualification.
+## Restricted runner design and release gate
+
+Inspection mode has no execution backend. Before adding one, require a platform implementation that confines the complete process tree before any repository code starts. Give it a read-only project snapshot, a disposable writable directory, a minimal environment, and no network by default. Bind the reviewed command and working directory to the snapshot. Return bounded output as untrusted data and route any artifact publication through normal diff review. If any isolation capability is unavailable, fail closed and keep inspection mode.
+
+Qualify each platform independently with benign fixtures for outside-path access, filesystem aliases, inherited credentials, network isolation, child-process cleanup, cancellation, and attempted writes to the original project. Keep restricted execution disabled until those checks pass on that platform. Separately measure answer manipulation with cited benign and adversarial research fixtures during authorized model checks. Offline scripted tests verify Agentnik's boundaries and do not measure a live model's instruction-following behavior.
 
 ## References
 

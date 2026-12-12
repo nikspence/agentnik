@@ -98,6 +98,21 @@ class ProjectBoundaries(unittest.TestCase):
             with self.assertRaises(ValueError):files.read('binary')
 
 class ModelCoding(unittest.TestCase):
+    def test_trust_does_not_transfer_to_a_replacement_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory,'project')
+            root.mkdir()
+            trust_identity=ProjectFiles(root).root_identity
+            run=CodingRun(C,root,'Run a trusted tool')
+            run.configure_interaction(trusted_project=True,review_web_egress=True, trusted_root_identity=trust_identity)
+            root.rename(Path(directory,'original'))
+            root.mkdir()
+            events=[]
+            with patch.object(core,'open_request') as request:
+                run.run(events.append)
+            request.assert_not_called()
+            self.assertIn('changed after trust was granted',events[-1]['text'])
+
     def test_identical_approval_has_a_new_decision_token(self):
         from agentnik.tools import Runtime
         with tempfile.TemporaryDirectory() as directory:
