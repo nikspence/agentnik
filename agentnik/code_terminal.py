@@ -437,6 +437,8 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
                     write("This command runs as your account, inherits the terminal environment, "
                           "and is not confined to the project.")
                     fields = ("purpose", "test_format", "cwd", "shell", "command", "max_seconds", "max_output_bytes")
+                elif proposal.get("operation") == "web_request":
+                    fields = ("operation", "method", "url", "payload", "redirect")
                 elif proposal.get("operation") == "propose_memory":
                     fields = ("operation", "id", "diff")
                 elif proposal.get("operation") == "machine_patch_file":

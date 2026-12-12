@@ -1193,7 +1193,7 @@ def terminal_session(options, root, lease, images):
                                 images=images.paths(),
                                 skills=list(skill_pins), skill_pins=skill_pins,
                                 **research_options)
-                run.configure_interaction(trusted_project=trusted_project,
+                run.configure_interaction(trusted_project=trusted_project, review_web_egress=True,
                                           shell_without_approval=not require_approval,
                                           review_project_edits=require_approval, stream_activity=True,
                                           show_thinking=show_thinking, machine_scope=machine_scope)

@@ -13,7 +13,7 @@ import math
 import time
 
 from PySide6.QtCore import Qt, Signal, QObject, QTimer, QByteArray, QBuffer, QIODevice, QEvent, QCoreApplication, QSize, QRectF
-from PySide6.QtGui import QAction, QColor, QPainter, QPixmap, QIcon, QDesktopServices, QPalette, QShortcut, QKeySequence, QTextCursor, QCursor, QGuiApplication
+from PySide6.QtGui import QAction, QColor, QPainter, QPixmap, QIcon, QDesktopServices, QPalette, QShortcut, QKeySequence, QTextCursor, QTextDocument, QCursor, QGuiApplication
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QLabel, QPushButton, QLineEdit, QPlainTextEdit, QTextBrowser, QComboBox, QCheckBox,
@@ -127,9 +127,13 @@ class MessageText(QTextBrowser):
         self._fit_timer = QTimer(self); self._fit_timer.setSingleShot(True); self._fit_timer.timeout.connect(self.fit_content)
         self.document().documentLayout().documentSizeChanged.connect(self.schedule_fit)
         self.set_content(text,markdown)
+    def loadResource(self, resource_type, url):
+        return None
+
     def set_content(self,text,markdown=False):
         if markdown:
-            self.setMarkdown(text)
+            flags=QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
+            self.setMarkdown(text,flags)
             # Qt imports fenced code as unbreakable preformatted lines. Allow
             # wrapping so long code stays visible without an inner scrollbar.
             block = self.document().begin()
@@ -519,6 +523,7 @@ class SessionStatus(QLabel):
 
 class SessionTab(QWidget):
     updated = Signal()
+    web_request_review = Signal(object)
     def __init__(self, window, session):
         if session.get('mode')!='chat':raise ValueError('Only chat sessions can be opened as editable conversations')
         super().__init__(); self.window = window; self.store = window.store; self.session = session; self.job = None; self.loading = True; self._closed = False
@@ -531,6 +536,7 @@ class SessionTab(QWidget):
             session['messages'].extend([dict(interrupted['user'],status='failed'),dict(role='assistant',**value)])
             self.store.save(session)
         self.research_running = False;self.chat_mcp=None;self._mcp_cleanup_pending={}
+        self.web_request_review.connect(self.review_chat_mcp,Qt.ConnectionType.QueuedConnection)
 
         layout = QVBoxLayout(self); layout.setContentsMargins(18,12,18,12)
         top = QHBoxLayout(); layout.addLayout(top)
@@ -747,12 +753,28 @@ class SessionTab(QWidget):
     def review_chat_mcp(self,request):
         try:
             if self._closed or request['cancelled'].is_set() or not self.job or self.job.cancel.is_set():return
-            dialog=QDialog(self);dialog.setWindowTitle(self.tr('Review MCP request'));dialog.resize(720,500)
-            layout=QVBoxLayout(dialog);label=QLabel(self.tr('This server can access data and perform actions. Review the complete request. Tool results may be sent to your selected model.'));label.setWordWrap(True);layout.addWidget(label)
+            operation=request['proposal'].get('operation','')
+            is_web=operation in ('web_request','hosted_search')
+            dialog=QDialog(self);dialog.setWindowTitle(self.tr('Review web request') if is_web else self.tr('Review MCP request'));dialog.resize(720,500)
+            layout=QVBoxLayout(dialog)
+            detail=(self.tr('The provider receives this prompt and controls web navigation.') if operation=='hosted_search' else
+                    self.tr('The destination receives the URL and any payload shown below.') if is_web else
+                    self.tr('This server can access data and perform actions. Review the complete request. Tool results may be sent to your selected model.'))
+            label=QLabel(detail);label.setWordWrap(True);layout.addWidget(label)
             preview=QPlainTextEdit();preview.setReadOnly(True);preview.setPlainText(json.dumps({'model':self.research_connection.get('model',''),'model_endpoint':self.research_connection.get('url',''),'request':request['proposal']},ensure_ascii=True,indent=2));layout.addWidget(preview)
             buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
             request['approved']=dialog.exec()==QDialog.DialogCode.Accepted and not request['cancelled'].is_set() and bool(self.job) and not self.job.cancel.is_set()
         finally:request['done'].set()
+
+    def approve_web_request(self,proposal,runtime):
+        request={'proposal':proposal,'done':threading.Event(),'cancelled':threading.Event(),'approved':False}
+        self.web_request_review.emit(request)
+        try:
+            while not request['done'].wait(.05):runtime.check()
+            runtime.check()
+            return request['approved']
+        finally:
+            request['cancelled'].set()
 
     def complete_research(self,result):
         if hasattr(self,'live_bubble'):
@@ -955,7 +977,7 @@ class SessionTab(QWidget):
                     if access_policy=='strict_public':raise ValueError('Strict public-only navigation does not allow MCP in Chat.')
                     from .chat_mcp import ChatMCP,MultiChatMCP
                     self.chat_mcp=(ChatMCP(servers[0],self.store.config,self,extra_secrets=(c.get('api_key',''),),vision_enabled=self.mcp_vision.isChecked()) if len(servers)==1 else MultiChatMCP(servers,self.store.config,self,extra_secrets=(c.get('api_key',''),),vision_enabled=self.mcp_vision.isChecked()));self.chat_mcp.approval_requested.connect(self.review_chat_mcp)
-                research_config={'research_capabilities':copy.deepcopy(self.store.config.get('research_capabilities',{})),'local_tools':True,'web_enabled':self.web_access.isChecked(),'mcp_priority':self.store.config['settings'].get('mcp_priority','first')}
+                research_config={'research_capabilities':copy.deepcopy(self.store.config.get('research_capabilities',{})),'local_tools':True,'web_enabled':self.web_access.isChecked(),'mcp_priority':self.store.config['settings'].get('mcp_priority','first'),'review_web_request':self.approve_web_request}
                 backend_specs=self.store.web_backend_specs()
                 key=next((b['key'] for b in backend_specs if b.get('key')),'')
             image_tool=None

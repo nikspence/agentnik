@@ -269,6 +269,33 @@ class LoopContracts(unittest.TestCase):
 
 
 class TransportContracts(unittest.TestCase):
+    def test_redirect_requires_new_approval_before_dns_or_request(self):
+        connection=MagicMock()
+        response=connection.getresponse.return_value
+        response.status=302
+        response.getheader.return_value='https://other.example/private?q=fixture'
+        runtime=Runtime()
+        reviewed=[]
+        def review(proposal,active):
+            reviewed.append(proposal)
+            return not proposal['redirect']
+        runtime.review_web_request=review
+        with patch.object(socket,'getaddrinfo',return_value=PUBLIC) as dns,patch.object(web,'PinnedConnection',return_value=connection):
+            with self.assertRaisesRegex(AccessError,'declined'):
+                web.PublicTransport().request('https://example.com/docs',runtime)
+        self.assertEqual([p['url'] for p in reviewed],['https://example.com/docs','https://other.example/private?q=fixture'])
+        dns.assert_called_once()
+        connection.request.assert_called_once()
+
+    def test_configured_secret_in_encoded_url_is_blocked_before_review(self):
+        runtime=Runtime()
+        runtime.web_secrets=('private+token',)
+        runtime.review_web_request=MagicMock()
+        with patch.object(socket,'getaddrinfo') as dns,self.assertRaisesRegex(AccessError,'Credential'):
+            web.PublicTransport().request('https://example.com/?q=private%2Btoken',runtime)
+        dns.assert_not_called()
+        runtime.review_web_request.assert_not_called()
+
     def test_hostile_urls_and_mixed_dns_are_blocked(self):
         urls=['file:///etc/passwd','http://user:pass@example.com','http://localhost','http://127.0.0.1',
               'http://[::1]','http://[::ffff:8.8.8.8]','http://[fe80::1%25x]','http://10.1.1.1','http://169.254.169.254',

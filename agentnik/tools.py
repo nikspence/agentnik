@@ -181,6 +181,8 @@ class Runtime:
         self.closed = False
         self.expired = False
         self.external_deadline = None
+        self.review_web_request = None
+        self.web_secrets = ()
 
     def check(self):
         if self.closed: raise InterruptedError('Research run has ended')

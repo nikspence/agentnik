@@ -672,6 +672,7 @@ class CodingRun:
         self.review_machine_edits=None
         self.machine_scope=False
         self.trusted_project=True
+        self.review_web_egress=False
 
     @staticmethod
     def _empty_usage():
@@ -733,9 +734,10 @@ class CodingRun:
 
     def configure_interaction(self, *, shell_without_approval=False, review_project_edits=False,
                               stream_activity=False, show_thinking=False, machine_scope=False,
-                              review_machine_edits=None, trusted_project=True):
+                              review_machine_edits=None, trusted_project=True, review_web_egress=False):
         """Set a client's initial review, scope and display policies before starting."""
         self.trusted_project = trusted_project
+        self.review_web_egress = review_web_egress
         self.review_project_edits = review_project_edits or not trusted_project
         self.review_machine_edits = review_machine_edits
         self.stream_activity = stream_activity
@@ -1047,7 +1049,11 @@ class CodingRun:
             if protocol=='responses':body.update(instructions=instructions,store=False,include=['reasoning.encrypted_content'],tools=responses_tools.wire_tools(available_tools))
             elif protocol=='messages':body.update(system=instructions,tools=compat_tools.wire_tools(available_tools,protocol))
             else:body['messages'].insert(0,{'role':'system','content':instructions});body['tools']=[t.wire() for t in available_tools]
-            hosted_active=self.trusted_project and self.hosted_search and protocol=='responses'
+            if self.review_web_egress:
+                runtime.web_secrets=secrets
+                runtime.review_web_request=lambda proposal,request_runtime:self.review(
+                    proposal,lambda e:event(e.pop('kind'),**e),request_runtime,'operation_proposal')
+            hosted_active=self.trusted_project and not self.review_web_egress and self.hosted_search and protocol=='responses'
             if hosted_active:
                 body['tools']=[tool for tool in body['tools'] if tool.get('name')!='web_search']+[{'type':'web_search'}]
                 body['include'].append('web_search_call.action.sources')

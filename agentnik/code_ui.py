@@ -1326,7 +1326,7 @@ class CodeTab(QWidget):
     def launch(self,run,notice):
         if isinstance(run,CodingRun):
             self.session.pop('coding_resume_reviewed',None)
-            run.configure_interaction(trusted_project=self.trust_project.isChecked(),
+            run.configure_interaction(trusted_project=self.trust_project.isChecked(),review_web_egress=True,
                                       shell_without_approval=self.shell_auto.isChecked(),
                                       show_thinking=self.show_thinking.isChecked(),
                                       machine_scope=self.file_scope.currentData()=='machine',review_machine_edits=True)
@@ -1607,9 +1607,11 @@ class CodeTab(QWidget):
             self.advice_fingerprint=self.pending_fingerprint if operation=='run_shell' else None
             if operation=='run_shell':self.show_advice()
             else:self.advice_label.hide()
-            self.diff.setPlainText(proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
-            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory'))
-            if operation=='propose_memory':
+            self.diff.setPlainText(proposal.get('payload','') if operation=='web_request' else proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
+            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory','web_request'))
+            if operation=='web_request':
+                text=self.tr('SEND WEB REQUEST\nMethod: {method}\nDestination: {url}').format(**proposal)
+            elif operation=='propose_memory':
                 text=self.tr('SAVE PROJECT MEMORY\nReview the previous and proposed entries below.')
             elif operation=='machine_patch_file':
                 text=self.tr('EDIT MACHINE FILE\nAbsolute path: {path}\nReview the full diff below.').format(**proposal)
