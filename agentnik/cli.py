@@ -769,6 +769,9 @@ def terminal_session(options, root, lease, images):
             if mode not in ("require", "allow-all"):
                 print("Use /permissions require or /permissions allow-all.")
                 continue
+            if mode == "allow-all" and not trusted_project:
+                print("Allow-all requires /trust on. Inspection mode requires individual review.")
+                continue
             require_approval = mode == "require"
             if require_approval:
                 print(f"{actions} require approval for this session.")

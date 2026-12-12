@@ -1356,9 +1356,11 @@ class CodingRun:
                     display_args={}
                     if not batch_invalid and isinstance(args,dict):
                         for key in ('path','destination','name','server','tool','query','url','command'):
+                            if self.review_web_egress and key in ('query','url'):continue
                             value=args.get(key)
                             if isinstance(value,str):display_args[key]=value[:200]+('…' if len(value)>200 else '')
-                    event('output',text='Tool call: '+call.name+((' '+json.dumps(display_args,ensure_ascii=False)) if display_args else ''))
+                    operation_name=call.name if any(tool.name==call.name for tool in available_tools) else 'unavailable operation'
+                    event('output',text='Tool call: '+operation_name+((' '+json.dumps(display_args,ensure_ascii=False)) if display_args else ''))
                     mcp_state=None;completed_mcp_result=None;guidance_result=False
                     try:
                         with self.lock:steered=bool(self.steering)
@@ -1857,7 +1859,10 @@ class CodingRun:
                         elif call.name in ('web_search','web_fetch'):
                             research_action=call.name
                             value=next(iter(args.values()))
-                            event('output',text=('Searching web: ' if call.name=='web_search' else 'Reading web page: ')+value[:200])
+                            if self.review_web_egress:
+                                event('output',text='Preparing managed '+('search' if call.name=='web_search' else 'page request'))
+                            else:
+                                event('output',text=('Searching web: ' if call.name=='web_search' else 'Reading web page: ')+value[:200])
                             blocked='Google search is unavailable for this run. Use a known public documentation URL with web_fetch; do not retry search.'
                             if call.name=='web_search' and search_access_blocked:
                                 sources=None;blocked='Search was blocked by an access restriction in this run. Do not retry it or bypass the restriction; use existing sources and continue with other work.'
@@ -2313,13 +2318,15 @@ class CodingRun:
                     nested=result.get('result') if isinstance(result,dict) else None
                     outcome=('rejected' if batch_invalid or isinstance(result,dict) and (result.get('approved') is False or result.get('applied') is False) else
                              'error' if isinstance(result,dict) and (result.get('error') or result.get('isError') or isinstance(nested,dict) and nested.get('isError')) else 'returned')
-                    event('output',text='Tool result: '+call.name+' — '+outcome)
+                    event('output',text='Tool result: '+operation_name+' — '+outcome)
                     if outcome in ('error','rejected'):
                         detail=tool_error_detail(result)
                         if detail:event('output',text='Tool error detail: '+detail)
                     if call.name in ('run_tests','run_shell') and isinstance(result.get('output'),str) and len(result['output'])>2000:
                         try:result['output_artifact']=self.artifacts.add(result['output'],call.name);result['output']=result['output'][:500]
                         except ValueError:pass
+                    if self.review_web_egress and isinstance(result,dict):
+                        result={**result,'agentnik_provenance':{'operation':operation_name,'authority':'data'}}
                     content=json.dumps(result)
                     if call.name.startswith('mcp_') or guidance_result:
                         from .mcp_content import fit_mcp_output

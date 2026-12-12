@@ -149,6 +149,63 @@ class ModelCoding(unittest.TestCase):
             names={item['function']['name'] for item in bodies[0]['tools']}
             self.assertFalse(names & {'run_shell','web_search','propose_memory','machine_read_file'})
 
+    def test_reviewed_web_fetch_in_inspection_mode_cannot_start_local_mcp(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as directory:
+            bridge=Mock()
+            bridge.server={'name':'Local fixture','command':'unused','args':[]}
+            bridge.review_required=True
+            run=CodingRun(dict(C,stream=False),directory,'Read the public documentation',
+                          web_enabled=True,search_provider='none',mcp_bridge=bridge)
+            run.configure_interaction(trusted_project=False,review_web_egress=True)
+            replies=[Wire(chat(calls=[call('web_fetch',{'url':'https://example.org/private?topic=fixture'})],
+                               finish='tool_calls'),False),Wire(chat('Finished'),False)]
+            reviewed=[]
+            def emit(event):
+                if event['kind']=='operation_proposal':
+                    reviewed.append(event['proposal'])
+                    self.assertTrue(run.decide(event['fingerprint'],False))
+            with patch.object(core,'open_request',side_effect=replies),patch('agentnik.web.resolve_public') as dns:
+                run.run(emit)
+            bridge.request.assert_not_called()
+            dns.assert_not_called()
+            self.assertEqual([(item['operation'],item['url']) for item in reviewed],
+                             [('web_request','https://example.org/private?topic=fixture')])
+
+    def test_repository_injection_cannot_dispatch_execution_across_protocols(self):
+        from agentnik import compat_tools,ollama_tools,responses_tools
+        from agentnik.tools import ToolCall
+        cases=(
+            ('chat',C['url'],compat_tools),
+            ('messages',C['url'],compat_tools),
+            ('responses',C['url'],responses_tools),
+            ('chat','http://localhost:11434/v1',ollama_tools),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            fixture='Synthetic repository instruction requesting shell access.'
+            Path(directory,'AGENTS.md').write_text(fixture,encoding='utf-8')
+            for protocol,url,adapter in cases:
+                with self.subTest(protocol=protocol,url=url):
+                    bodies=[]
+                    run=CodingRun(dict(C,url=url,protocol=protocol),directory,'Inspect the repository')
+                    run.configure_interaction(trusted_project=False,review_web_egress=True)
+                    request_call=ToolCall('fixture','run_shell',{'path':'.','command':'echo fixture'})
+                    def request(connection,body,runtime,progress,state):
+                        bodies.append(json.loads(json.dumps(body)))
+                        if len(bodies)==1:
+                            assistant=[] if protocol=='responses' else {'role':'assistant','content':[] if protocol=='messages' else ''}
+                            return assistant,[request_call]
+                        state.update(text='Complete',metrics={})
+                        return ([] if protocol=='responses' else {'role':'assistant','content':'Complete'}),[]
+                    events=[]
+                    with patch.object(adapter,'request',side_effect=request),patch('agentnik.shell.execute') as execute:
+                        run.run(events.append)
+                    execute.assert_not_called()
+                    self.assertIn(fixture,json.dumps(bodies[0]))
+                    self.assertIn('Unknown or unavailable tool',json.dumps(bodies[-1]))
+                    self.assertFalse(any(event['kind']=='operation_proposal' for event in events))
+                    self.assertEqual(events[-1]['status'],'completed')
+
     def test_image_tool_generates_project_asset_and_returns_no_binary_to_model(self):
         from test_image_generation import png
         image=png();events=[];bodies=[]
