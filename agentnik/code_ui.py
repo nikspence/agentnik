@@ -310,6 +310,10 @@ class CodeTab(QWidget):
         self.skills_button=QPushButton();self.skills_button.clicked.connect(self.choose_skills);self.refresh_skills_button()
         self.tracks_button=QPushButton(self.tr('Spec & Plan…'));self.tracks_button.clicked.connect(self.show_tracks)
         more_options=QHBoxLayout();layout.addLayout(more_options)
+        self.http_target=None
+        self.http_target_button=QPushButton(self.tr('HTTP target…'))
+        self.http_target_button.clicked.connect(self.edit_http_target)
+        more_options.addWidget(self.http_target_button)
         self.memory_button=QPushButton(self.tr('Project memory…'));self.memory_button.clicked.connect(self.edit_project_memory);more_options.addWidget(self.memory_button)
         self.notes_button=QPushButton(self.tr('Working notes…'));self.notes_button.clicked.connect(self.edit_working_notes);more_options.addWidget(self.notes_button)
         self.skills_history_button=QPushButton(self.tr('Skill history…'));self.skills_history_button.clicked.connect(self.show_skills_history)
@@ -557,6 +561,41 @@ class CodeTab(QWidget):
             self.trust_project.setChecked(previous is not None)
             self.trust_project.blockSignals(False)
             self.record('output',self.tr('Could not save the project trust setting. Check that the project and session storage are available.'))
+
+    def edit_http_target(self):
+        from .code_http import HttpTarget
+
+        dialog=QDialog(self)
+        dialog.setWindowTitle(self.tr('HTTP target'))
+        form=QFormLayout(dialog)
+        origin=QLineEdit(self.http_target.origin if self.http_target else '')
+        origin.setPlaceholderText('http://localhost:8000')
+        header=QLineEdit(self.http_target.header if self.http_target else '')
+        header.setPlaceholderText('Authorization')
+        credential=QLineEdit()
+        credential.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow(self.tr('Origin'),origin)
+        form.addRow(self.tr('Credential header (optional)'),header)
+        form.addRow(self.tr('New credential value (optional)'),credential)
+        detail=QLabel(self.tr('Applies to this open Code session when Web is enabled and the project is trusted. '
+                              'Credentials require HTTPS. Leave the origin empty to clear the target.'))
+        detail.setWordWrap(True)
+        form.addRow(detail)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.rejected.connect(dialog.reject)
+
+        def save():
+            try:
+                url=origin.text().strip()
+                self.http_target=HttpTarget.create(url,header.text().strip(),credential.text()) if url else None
+            except ValueError as exc:
+                detail.setText(str(exc))
+                return
+            dialog.accept()
+
+        buttons.accepted.connect(save)
+        form.addRow(buttons)
+        dialog.exec()
 
     def refresh_draft_search_secrets(self):
         environment=[os.environ.get(variable,'') for _,variable,_ in SEARCH_PROVIDERS.values() if variable]
@@ -1352,7 +1391,7 @@ class CodeTab(QWidget):
         if isinstance(run,CodingRun):
             self.session.pop('coding_resume_reviewed',None)
             run.configure_interaction(trusted_project=self.trust_project.isChecked(),hardened_interaction=True,
-                                      trusted_root_identity=self.trusted_root_identity,
+                                      trusted_root_identity=self.trusted_root_identity,http_target=self.http_target,
                                       shell_without_approval=self.shell_auto.isChecked(),
                                       show_thinking=self.show_thinking.isChecked(),
                                       machine_scope=self.file_scope.currentData()=='machine',review_machine_edits=True)
@@ -1641,6 +1680,8 @@ class CodeTab(QWidget):
                 text=self.tr('DOWNLOAD FILE\nSource: {url}\nProject: {cwd}\nDestination: {path}').format(**proposal)
             elif operation=='http_request':
                 text=self.tr('SEND HTTP REQUEST\nMethod: {method}\nURL: {url}').format(**proposal)
+                if proposal.get('credential_header'):
+                    text+='\n'+self.tr('Configured credential header: {credential_header}').format(**proposal)
                 if proposal.get('path'):
                     text+='\n'+self.tr('Save response to {path} in {cwd}').format(**proposal)
                 self.diff.setPlainText(json.dumps({'headers':proposal['headers'],'body':proposal['body']},ensure_ascii=True,indent=2))

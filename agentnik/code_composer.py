@@ -13,6 +13,7 @@ COMMANDS = (
     "/permissions allow-all", "/skills", "/skills show", "/skills add", "/skills remove", "/skills resources", "/skills read",
     "/scope", "/scope project", "/scope machine",
     "/trust", "/trust on", "/trust off",
+    "/http", "/http auth", "/http off",
     "/context", "/context on", "/context off", "/context clear", "/context restore", "/attach", "/attachments", "/attachments clear",
     "/attachments remove",
     "/settings", "/settings desktop", "/settings appearance", "/settings desktop-code",

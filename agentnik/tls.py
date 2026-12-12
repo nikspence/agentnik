@@ -13,12 +13,12 @@ def relaxed():
     return _relaxed
 
 
-def context():
+def context(*, require_verification=False):
     result = ssl.create_default_context()
     # Keep a stricter system default, but never allow TLS versions before 1.2.
     if result.minimum_version < ssl.TLSVersion.TLSv1_2:
         result.minimum_version = ssl.TLSVersion.TLSv1_2
-    if _relaxed:
+    if _relaxed and not require_verification:
         result.check_hostname = False
         result.verify_mode = ssl.CERT_NONE
     return result

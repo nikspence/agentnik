@@ -70,8 +70,9 @@ def resolve_public(url,runtime):
 
 
 class PinnedConnection(http.client.HTTPConnection):
-    def __init__(self,url,addresses,timeout):
+    def __init__(self,url,addresses,timeout,*,require_tls_verification=False):
         self.destination=urlsplit(url); self.addresses=addresses
+        self.require_tls_verification=require_tls_verification
         super().__init__(self.destination.hostname,self.destination.port or (443 if self.destination.scheme=='https' else 80),timeout=timeout)
 
     def connect(self):
@@ -95,7 +96,7 @@ class PinnedConnection(http.client.HTTPConnection):
                 if remaining<=0: raise TimeoutError('Public connection deadline reached')
                 sock.settimeout(remaining)
                 if self.destination.scheme=='https':
-                    context=tls.context()
+                    context=tls.context(require_verification=True) if self.require_tls_verification else tls.context()
                     sock=context.wrap_socket(sock,server_hostname=self.destination.hostname)
                 self.sock=sock; return
             except Exception:
