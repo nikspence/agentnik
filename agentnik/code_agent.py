@@ -605,6 +605,20 @@ def tool_error_detail(result,limit=500):
     detail=' '.join(''.join(ch if ch.isprintable() else ' ' for ch in detail).split())
     return detail if len(detail)<=limit else detail[:limit]+'…'
 
+INSPECTION_TOOLS = frozenset((
+    'project_overview', 'get_project_instructions', 'list_files', 'glob_files',
+    'grep_files', 'regex_search', 'read_file', 'read_file_range', 'search_file',
+    'search_project', 'managed_outline', 'systems_outline', 'document_outline',
+    'script_outline', 'python_outline', 'get_context_usage', 'get_plan',
+    'update_plan', 'set_goal_status', 'report_track_progress', 'list_notes',
+    'read_note', 'search_memory', 'read_memory', 'read_artifact', 'search_artifact',
+    'list_project_skills', 'read_project_skill', 'list_skill_resources',
+    'read_skill_resource', 'get_test_report',
+))
+REVIEWED_PROJECT_TOOLS = frozenset(('apply_patch', 'write_file', 'create_directory',
+    'delete_file', 'rename_file', 'move_file', 'rename_directory', 'move_directory'))
+
+
 class CodingRun:
     def __init__(self,connection,root,prompt,context=None,web_backends=None,limits=None,web_enabled=None,search_provider=None,skills=None,skill_pins=None,mcp_bridge=None,mcp_bridges=None,unsupported_subagent_roles=None,working_notes=None,project_memory=None,selected_track=None,images=None,documents=None,resume_context=None,goal=False,goal_budget=None,hosted_search=False,mcp_priority='first',git_author=None,image_config=None,vision_enabled=False,project_memory_read_only=False):
         from .code_artifacts import validate_notes, Artifacts
@@ -657,6 +671,7 @@ class CodingRun:
         self.review_project_edits=False
         self.review_machine_edits=None
         self.machine_scope=False
+        self.trusted_project=True
 
     @staticmethod
     def _empty_usage():
@@ -717,13 +732,15 @@ class CodingRun:
             return True
 
     def configure_interaction(self, *, shell_without_approval=False, review_project_edits=False,
-                              stream_activity=False, show_thinking=False, machine_scope=False, review_machine_edits=None):
+                              stream_activity=False, show_thinking=False, machine_scope=False,
+                              review_machine_edits=None, trusted_project=True):
         """Set a client's initial review, scope and display policies before starting."""
-        self.review_project_edits = review_project_edits
+        self.trusted_project = trusted_project
+        self.review_project_edits = review_project_edits or not trusted_project
         self.review_machine_edits = review_machine_edits
         self.stream_activity = stream_activity
         self.show_thinking = show_thinking
-        self.machine_scope = machine_scope
+        self.machine_scope = machine_scope and trusted_project
         self.set_shell_without_approval(shell_without_approval)
 
     def machine_edit_review_required(self):
@@ -732,7 +749,7 @@ class CodingRun:
     def set_shell_without_approval(self,enabled):
         if type(enabled) is not bool:raise ValueError('Invalid shell approval setting')
         with self.lock:
-            self.shell_without_approval=enabled
+            self.shell_without_approval=enabled and self.trusted_project
             if self.pending and self.pending[1].get('operation')=='run_shell':self.decision.set()
 
     def cancel_subagent(self,ident):
@@ -919,7 +936,7 @@ class CodingRun:
             if len(self.mcp_bridges)>1:
                 available_tools=[CodeTool(tool.name,tool.description+' Choose an exact selected server name.',('server',)+tool.fields) if isinstance(tool,CodeTool) and tool.name.startswith('mcp_') else tool for tool in available_tools]
             web_registry=None
-            if self.web_enabled:
+            if self.web_enabled and self.trusted_project:
                 fetcher=PublicWeb(include_links=True)
                 service=OrderedSearch(self.web_backends) if self.search_provider in ('ollama','managed') else GoogleWeb() if self.search_provider=='google' else None
                 page_reader=PageFetcher(self.web_backends,direct=fetcher,allow_external=self.search_provider!='none',allow_filtered_fallback=False)
@@ -1020,11 +1037,14 @@ class CodingRun:
                 event('track_progress',progress=self.track_progress);event('plan',plan=self.plan)
             runtime.charge('context_bytes',sum(len(doc['text'].encode('utf-8')) for doc in self.documents),runtime.limits.context_bytes)
             messages.append({'role':'user','text':prompt,'images':self.images,'documents':self.documents})
+            if not self.trusted_project:
+                available_tools = [tool for tool in available_tools
+                                   if tool.name in INSPECTION_TOOLS | REVIEWED_PROJECT_TOOLS]
             body=core.chat_body(c,messages)
             if protocol=='responses':body.update(instructions=instructions,store=False,include=['reasoning.encrypted_content'],tools=responses_tools.wire_tools(available_tools))
             elif protocol=='messages':body.update(system=instructions,tools=compat_tools.wire_tools(available_tools,protocol))
             else:body['messages'].insert(0,{'role':'system','content':instructions});body['tools']=[t.wire() for t in available_tools]
-            hosted_active=self.hosted_search and protocol=='responses'
+            hosted_active=self.trusted_project and self.hosted_search and protocol=='responses'
             if hosted_active:
                 body['tools']=[tool for tool in body['tools'] if tool.get('name')!='web_search']+[{'type':'web_search'}]
                 body['include'].append('web_search_call.action.sources')

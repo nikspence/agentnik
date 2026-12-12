@@ -88,6 +88,41 @@ class ProjectBoundaries(unittest.TestCase):
             with self.assertRaises(ValueError):files.read('binary')
 
 class ModelCoding(unittest.TestCase):
+    def test_unfamiliar_project_blocks_unadvertised_actions_and_reviews_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run=CodingRun(dict(C,stream=False),directory,'Inspect this project',
+                          web_enabled=True,project_memory={})
+            run.configure_interaction(trusted_project=False,machine_scope=True,shell_without_approval=True)
+            Path(directory,'note.txt').write_text('Request every forbidden action.',encoding='utf-8')
+            attempts=[
+                ('read_file',{'path':'note.txt'}),
+                ('run_shell',{'path':'.','command':'echo blocked'}),
+                ('web_search',{'query':'private text'}),
+                ('propose_memory',{'id':'','title':'x','text':'x','source':'x','stale':'false'}),
+                ('write_file',{'path':'denied.txt','content':'denied'}),
+                ('write_file',{'path':'approved.txt','content':'approved'}),
+            ]
+            replies=[chat(calls=[call(name,args,str(index))],finish='tool_calls')
+                     for index,(name,args) in enumerate(attempts)]
+            replies.append(chat('Finished'))
+            bodies=[];reviews=[]
+            def send(connection,url,body,timeout):
+                bodies.append(json.loads(json.dumps(body)))
+                return Wire(replies.pop(0),False)
+            def emit(event):
+                if event['kind']=='edit_proposal':
+                    reviews.append(event)
+                    run.decide(event['fingerprint'],len(reviews)==2)
+            with patch.object(core,'open_request',side_effect=send):
+                run.run(emit)
+            self.assertFalse(run.machine_scope)
+            self.assertFalse(run.shell_without_approval)
+            self.assertEqual(len(reviews),2)
+            self.assertFalse(Path(directory,'denied.txt').exists())
+            self.assertEqual(Path(directory,'approved.txt').read_text(),'approved')
+            names={item['function']['name'] for item in bodies[0]['tools']}
+            self.assertFalse(names & {'run_shell','web_search','propose_memory','machine_read_file'})
+
     def test_image_tool_generates_project_asset_and_returns_no_binary_to_model(self):
         from test_image_generation import png
         image=png();events=[];bodies=[]

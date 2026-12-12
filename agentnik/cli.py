@@ -329,6 +329,7 @@ def terminal_session(options, root, lease, images):
 
     machine_scope = False
     require_approval = True
+    trusted_project = False
 
     def prompt_label():
         modes = [name for name, enabled in (("machine", machine_scope), ("allow-all", not require_approval))
@@ -407,7 +408,8 @@ def terminal_session(options, root, lease, images):
 
     def reset_session_state():
         nonlocal context, context_model, context_route, use_context, last_goal_turn, web_enabled, vision_enabled, memory_enabled
-        nonlocal mcp_selection, mcp_priority, show_thinking, skill_pins, require_approval, machine_scope, composer
+        nonlocal mcp_selection, mcp_priority, show_thinking, skill_pins, require_approval, machine_scope, composer, trusted_project
+        trusted_project = False
         nonlocal rejected_draft, draft_to_edit
         rejected_draft = draft_to_edit = ""
         context = last_goal_turn = None
@@ -496,6 +498,7 @@ def terminal_session(options, root, lease, images):
                   "/mcp priority [first|last|default]  Choose tool priority for this session\n"
                   "/permissions      Set project and shell approval for this session\n"
                   "/scope [MODE]     Show or set file scope for the next run (project or machine)\n"
+                  "/trust [on|off]    Enable or disable trusted project tools for this session\n"
                   "/settings         Manage coding limits, TLS and desktop appearance\n"
                   "/draft           Edit a task rejected before its run started\n"
                   "/history [PAGE]   Show saved turns for this session\n"
@@ -718,8 +721,23 @@ def terminal_session(options, root, lease, images):
                   f" · Permissions: {'require' if require_approval else 'allow-all'}")
             print(f"Data directory: {str(options.data_dir)!r} · Model memory reads: {'on' if memory_enabled else 'off'}"
                   f" · Scope: {'machine' if machine_scope else 'project'}")
+        elif command == "/trust" or command.startswith("/trust "):
+            mode = command.partition(" ")[2].strip()
+            if mode == "on":
+                trusted_project = True
+            elif mode == "off":
+                trusted_project = machine_scope = False
+                require_approval = True
+            elif mode:
+                print("Use /trust on or /trust off.")
+                continue
+            print("Project trusted. Shell and tests use your account permissions." if trusted_project else
+                  "Project inspection mode. File changes require review.")
         elif command == "/scope" or command.startswith("/scope "):
             mode = command.partition(" ")[2].strip()
+            if mode == "machine" and not trusted_project:
+                print("Machine scope requires /trust on.")
+                continue
             if mode in ("project", "machine"):
                 machine_scope = mode == "machine"
             elif mode:
@@ -1175,7 +1193,8 @@ def terminal_session(options, root, lease, images):
                                 images=images.paths(),
                                 skills=list(skill_pins), skill_pins=skill_pins,
                                 **research_options)
-                run.configure_interaction(shell_without_approval=not require_approval,
+                run.configure_interaction(trusted_project=trusted_project,
+                                          shell_without_approval=not require_approval,
                                           review_project_edits=require_approval, stream_activity=True,
                                           show_thinking=show_thinking, machine_scope=machine_scope)
             except (OSError, ValueError, sqlite3.Error) as exc:
@@ -1236,7 +1255,9 @@ def terminal_session(options, root, lease, images):
                             next_scope = ""
                         if next_scope and next_scope not in ("project", "machine"):
                             print("Scope unchanged. Use /scope project or /scope machine.")
-                    if next_scope in ("project", "machine"):
+                    if next_scope == "machine" and not trusted_project:
+                        print("Machine scope requires /trust on.")
+                    elif next_scope in ("project", "machine"):
                         machine_scope = next_scope == "machine"
                         print(f"Next run will use {next_scope} file scope. No task was restarted.")
                 finally:
