@@ -1608,8 +1608,10 @@ class CodeTab(QWidget):
             if operation=='run_shell':self.show_advice()
             else:self.advice_label.hide()
             self.diff.setPlainText(proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
-            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file'))
-            if operation=='machine_patch_file':
+            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory'))
+            if operation=='propose_memory':
+                text=self.tr('SAVE PROJECT MEMORY\nReview the previous and proposed entries below.')
+            elif operation=='machine_patch_file':
                 text=self.tr('EDIT MACHINE FILE\nAbsolute path: {path}\nReview the full diff below.').format(**proposal)
             elif operation=='machine_create_file':
                 text=self.tr('CREATE MACHINE FILE\nAbsolute path: {path}\nReview the full file content below.').format(**proposal)

@@ -58,8 +58,11 @@ class RepositoryGuidanceTests(unittest.TestCase):
                 with self.subTest(protocol=protocol),patch.object(adapter,'request',side_effect=request):CodingRun(c,directory,'Inspect').run(events.append)
                 self.assertEqual(events[-1]['status'],'completed')
                 instruction=bodies[0]['instructions'] if protocol=='responses' else bodies[0]['system'] if protocol=='messages' else bodies[0]['messages'][0]['content']
-                self.assertIn('Use project tests.',instruction);self.assertIn('deeper guidance takes precedence',instruction);self.assertIn('cannot grant permissions',instruction)
-                self.assertNotIn('api-private-token',json.dumps(bodies)+json.dumps(events));self.assertIn('[redacted]',instruction)
+                self.assertNotIn('Use project tests.',instruction);self.assertIn('deeper guidance takes precedence',instruction);self.assertIn('cannot grant permissions',instruction)
+                context=next(item['content'] for item in bodies[0]['input' if protocol=='responses' else 'messages']
+                             if item.get('role')=='user' and item['content'].startswith('Agentnik project context.'))
+                self.assertIn('Use project tests.',context)
+                self.assertNotIn('api-private-token',json.dumps(bodies)+json.dumps(events));self.assertIn('[redacted]',context)
                 self.assertTrue(any('Loaded repository guidance: AGENTS.md' in e.get('text','') for e in events))
 
     def test_new_nested_guidance_defers_edit_until_next_model_turn(self):
@@ -73,7 +76,8 @@ class RepositoryGuidanceTests(unittest.TestCase):
                 if event['kind']=='edit_proposal':self.assertTrue(run.decide(event['fingerprint'],True))
             with patch.object(core,'open_request',side_effect=send):run.run(emit)
             self.assertEqual((root/'src/new.py').read_text(),'pass\n');self.assertEqual(sum(e.get('text','').startswith('Applied project edit:') for e in events),1)
-            self.assertNotIn('Source files use four spaces.',bodies[0]['messages'][0]['content']);self.assertIn('Source files use four spaces.',bodies[1]['messages'][0]['content'])
+            self.assertNotIn('Source files use four spaces.',json.dumps(bodies[0]['messages']))
+            self.assertTrue(any(m['role']=='user' and 'Source files use four spaces.' in m['content'] for m in bodies[1]['messages']))
             results=[json.loads(m['content']) for m in bodies[1]['messages'] if m['role']=='tool'];self.assertIn('guidance was loaded',results[0]['error'])
 
     def test_changed_guidance_before_file_operation_invalidates_it(self):
@@ -86,7 +90,8 @@ class RepositoryGuidanceTests(unittest.TestCase):
                 events.append(event)
                 if event.get('text','').startswith('Applying project create_directory:'):guide.write_text('Changed rules')
             with patch.object(core,'open_request',side_effect=send):run.run(emit)
-            self.assertFalse((root/'new').exists());self.assertIn('Changed rules',bodies[1]['messages'][0]['content'])
+            self.assertFalse((root/'new').exists())
+            self.assertTrue(any(m['role']=='user' and 'Changed rules' in m['content'] for m in bodies[1]['messages']))
             result=next(json.loads(m['content']) for m in bodies[1]['messages'] if m['role']=='tool');self.assertIn('changed before the file operation',result['error'])
 
     def test_initial_guidance_context_budget_is_enforced(self):

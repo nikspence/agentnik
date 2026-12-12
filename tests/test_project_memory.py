@@ -1,4 +1,4 @@
-"""Project memory isolation, automatic saves, and optimistic concurrency."""
+"""Project memory isolation, reviewed saves, and optimistic concurrency."""
 import json
 from pathlib import Path
 import tempfile
@@ -30,14 +30,19 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.memory.read(item['id'])['text'],'Changed')
         self.memory.delete(item['id']);self.assertEqual(self.memory.list(),[])
 
-    def test_model_saves_memory_without_approval_and_reads_only_on_request(self):
+    def test_model_saves_memory_only_after_approval(self):
         args={'id':'','title':'Design','text':'Keep API stable','source':'docs/api.md','stale':'false'}
         replies=[Wire(chat(calls=[call('propose_memory',args)],finish='tool_calls'),False),Wire(chat('Done'),False)]
         bodies=[];events=[];run=CodingRun(dict(C,stream=False),str(self.root/'one'),'work',project_memory=self.memory)
         def send(c,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)
-        with patch('agentnik.core.open_request',side_effect=send):run.run(events.append)
+        def emit(event):
+            events.append(event)
+            if event['kind']=='operation_proposal':
+                self.assertEqual(self.memory.list(),[])
+                self.assertTrue(run.decide(event['fingerprint'],True))
+        with patch('agentnik.core.open_request',side_effect=send):run.run(emit)
         self.assertEqual(events[-1]['status'],'completed');self.assertEqual(len(self.memory.list()),1)
-        self.assertFalse(any(event['kind']=='operation_proposal' for event in events));self.assertTrue(any(event.get('text')=='Project memory saved: Design' for event in events))
+        self.assertTrue(any(event['kind']=='operation_proposal' for event in events));self.assertTrue(any(event.get('text')=='Project memory saved: Design' for event in events))
         self.assertNotIn('Keep API stable',json.dumps(bodies[0]))
 
     def test_memory_write_rejects_configured_secret(self):
@@ -69,7 +74,7 @@ class MemoryTests(unittest.TestCase):
         self.assertNotIn('propose_memory',names)
         self.assertEqual(self.memory.list(),[])
 
-    def test_concurrent_update_rejects_automatic_save(self):
+    def test_concurrent_update_rejects_approved_save(self):
         item=self.memory.save(ENTRY)
         args={'id':item['id'],'title':'Tests','text':'New','source':'README.md','stale':'false'}
         replies=[Wire(chat(calls=[call('propose_memory',args)],finish='tool_calls'),False),Wire(chat('Done'),False)]
@@ -77,7 +82,9 @@ class MemoryTests(unittest.TestCase):
         def race(entry,ident=None,expected=None):
             save({**ENTRY,'text':'Concurrent'},item['id']);return save(entry,ident,expected)
         def send(c,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)
-        with patch('agentnik.core.open_request',side_effect=send),patch.object(self.memory,'save',side_effect=race):run.run(lambda event:None)
+        def emit(event):
+            if event['kind']=='operation_proposal':run.decide(event['fingerprint'],True)
+        with patch('agentnik.core.open_request',side_effect=send),patch.object(self.memory,'save',side_effect=race):run.run(emit)
         self.assertEqual(self.memory.read(item['id'])['text'],'Concurrent');self.assertIn('changed since it was read',json.dumps(bodies[-1]))
 
     def test_manager_edits_project_memory(self):
