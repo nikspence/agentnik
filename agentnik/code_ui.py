@@ -587,7 +587,15 @@ class CodeTab(QWidget):
         def save():
             try:
                 url=origin.text().strip()
-                self.http_target=HttpTarget.create(url,header.text().strip(),credential.text()) if url else None
+                target=HttpTarget.create(url) if url else None
+                name=header.text().strip()
+                value=credential.text()
+                previous=self.http_target
+                if target and not value and previous and (target.origin,name)==(previous.origin,previous.header):
+                    target=previous
+                elif target and (name or value):
+                    target=HttpTarget.create(target.origin,name,value)
+                self.http_target=target
             except ValueError as exc:
                 detail.setText(str(exc))
                 return
@@ -596,6 +604,7 @@ class CodeTab(QWidget):
         buttons.accepted.connect(save)
         form.addRow(buttons)
         dialog.exec()
+        credential.clear()
 
     def refresh_draft_search_secrets(self):
         environment=[os.environ.get(variable,'') for _,variable,_ in SEARCH_PROVIDERS.values() if variable]

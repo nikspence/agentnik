@@ -997,7 +997,7 @@ class CodingRun:
                     'Download a public URL into a new project file after user review. Returns only file metadata. '
                     'Use a project-relative path in an existing directory. Never overwrites.',('url','path')))
                 available_tools.append(CodeTool('http_request',
-                    'Send an HTTP request to a public URL. GET and HEAD without a file are automatic. '
+                    'Send an HTTP request to a public URL or the user-configured HTTP origin. GET and HEAD without a file are automatic. '
                     'POST, PUT, PATCH, and DELETE require project trust and review. headers is a JSON object of '
                     'strings, body is text, and path is an optional new project file for raw response bytes. '
                     'Use empty strings for omitted fields. Returns status and a bounded text preview or file metadata. '

@@ -14,6 +14,43 @@ from test_compat_tools import chat
 from test_code_agent import C,call
 
 class CodingWorkspace(unittest.TestCase):
+    def test_http_target_editor_keeps_credentials_only_for_the_same_origin(self):
+        from PySide6.QtWidgets import QApplication,QDialog,QDialogButtonBox,QLineEdit
+        from agentnik.code_http import HttpTarget
+        from agentnik.ui import Window
+
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
+            root=Path(directory);project=root/'project';project.mkdir()
+            store=Store(root/'data');window=Window(store)
+            try:
+                session=window.repositories.session(window.repositories.put(project))
+                store.save(session);window.open_session(session)
+                tab=window.tabs.currentWidget()
+                original=HttpTarget.create('https://api.example.org','Authorization','Bearer secret-fixture')
+                tab.http_target=original
+
+                def submit(dialog):
+                    fields=dialog.findChildren(QLineEdit)
+                    self.assertEqual(fields[2].text(),'')
+                    buttons=dialog.findChild(QDialogButtonBox)
+                    buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+                    return dialog.result()
+
+                with patch.object(QDialog,'exec',submit):
+                    tab.edit_http_target()
+                self.assertEqual(tab.http_target,original)
+
+                def change_origin(dialog):
+                    fields=dialog.findChildren(QLineEdit)
+                    fields[0].setText('https://different.example.org')
+                    return submit(dialog)
+
+                with patch.object(QDialog,'exec',change_origin):
+                    tab.edit_http_target()
+                self.assertEqual(tab.http_target,original)
+            finally:window.close();app.processEvents();store.db.close()
+
     def test_project_trust_survives_reopen_and_stays_with_the_session(self):
         from PySide6.QtWidgets import QApplication
         from agentnik.ui import Window
