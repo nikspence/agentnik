@@ -441,6 +441,8 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
                     fields = ("operation", "method", "url", "payload", "redirect")
                 elif proposal.get("operation") == "propose_memory":
                     fields = ("operation", "id", "diff")
+                elif proposal.get("operation") in ("write_note", "delete_note"):
+                    fields = ("operation", "name", "diff")
                 elif proposal.get("operation") == "machine_patch_file":
                     fields = ("operation", "path", "diff")
                 elif proposal.get("operation") == "machine_create_file":

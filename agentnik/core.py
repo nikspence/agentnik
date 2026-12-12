@@ -209,22 +209,61 @@ def history_eligible(message):
             and research.get('continuation_eligible',True) is True)
 
 
+def saved_tool_context(message, protocol):
+    """Accept only protocol records produced by Agentnik's tool loops."""
+    if message.get('role')!='assistant':
+        return None
+    research=message.get('research',{})
+    if protocol=='responses':
+        entries=research.get('response_items')
+    elif research.get('protocol')==protocol:
+        entries=research.get('exchanges')
+    else:
+        return None
+    if not isinstance(entries,list) or not entries:
+        return None
+    def typed_blocks(blocks, allowed):
+        return isinstance(blocks,list) and all(isinstance(block,dict) and block.get('type') in allowed for block in blocks)
+    for entry in entries:
+        if not isinstance(entry,dict):
+            return None
+        role=entry.get('role')
+        if protocol=='responses':
+            kind=entry.get('type')
+            if kind=='message' and role=='assistant' and typed_blocks(entry.get('content'),('output_text','refusal')):
+                continue
+            if role is None and kind in ('reasoning','function_call','function_call_output','web_search_call'):
+                continue
+        elif role=='assistant':
+            content=entry.get('content')
+            if isinstance(content,str) or content is None:
+                continue
+            if protocol=='messages' and typed_blocks(content,('text','thinking','redacted_thinking','tool_use')):
+                continue
+        elif protocol=='chat' and role=='tool' and isinstance(entry.get('content'),str) and entry.get('tool_call_id'):
+            continue
+        elif protocol=='messages' and role=='user':
+            blocks=entry.get('content')
+            if isinstance(blocks,list) and blocks and all(isinstance(block,dict) and block.get('type')=='tool_result'
+                                                           and isinstance(block.get('content'),str) for block in blocks):
+                continue
+        return None
+    return entries
+
+
 def chat_body(c, messages):
     protocol = c.get('protocol', 'chat')
     history = []; response_context_bytes=0
     for m in messages:
         if not history_eligible(m): continue
-        if protocol=='responses' and m['role']=='assistant' and m.get('research',{}).get('response_items'):
+        if m.get('role') not in ('user','assistant'):
+            continue
+        saved=None if native_ollama(c) else saved_tool_context(m,protocol)
+        if saved:
             import copy
-            saved=m['research']['response_items']
             response_context_bytes+=len(json.dumps(saved).encode())
             if response_context_bytes>MAX_SAVED_TOOL_CONTEXT:
-                raise ValueError('Saved Responses context exceeds 2 MB; open a new chat')
-            history.extend(copy.deepcopy(saved)); continue
-        if protocol in ('chat','messages') and not native_ollama(c) and m.get('research',{}).get('protocol')==protocol and m['research'].get('exchanges'):
-            import copy
-            saved=m['research']['exchanges']; response_context_bytes+=len(json.dumps(saved).encode())
-            if response_context_bytes>MAX_SAVED_TOOL_CONTEXT: raise ValueError('Saved tool context exceeds 2 MB; open a new chat')
+                raise ValueError('Saved tool context exceeds 2 MB; open a new chat')
             history.extend(copy.deepcopy(saved)); continue
         text_type = 'output_text' if m['role'] == 'assistant' else 'input_text'
         from .document_reader import message_text
@@ -237,7 +276,7 @@ def chat_body(c, messages):
     reasoning = c.get('reasoning')
     if native_ollama(c):
         from .ollama_tools import history_messages
-        body['messages'] = history_messages(messages)
+        body['messages'] = history_messages([m for m in messages if m.get('role') in ('user','assistant')])
         if reasoning: body['think'] = False if reasoning.lower() == 'off' else reasoning
         if c.get('context_limit'): body['options'] = {'num_ctx':c['context_limit']}
         return body

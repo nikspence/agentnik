@@ -1610,11 +1610,13 @@ class CodeTab(QWidget):
             if operation=='run_shell':self.show_advice()
             else:self.advice_label.hide()
             self.diff.setPlainText(proposal.get('payload','') if operation=='web_request' else proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
-            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory','web_request'))
+            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory','write_note','delete_note','web_request'))
             if operation=='web_request':
                 text=self.tr('SEND WEB REQUEST\nMethod: {method}\nDestination: {url}').format(**proposal)
             elif operation=='propose_memory':
                 text=self.tr('SAVE PROJECT MEMORY\nReview the previous and proposed entries below.')
+            elif operation in ('write_note','delete_note'):
+                text=self.tr('CHANGE WORKING NOTE\nName: {name}\nReview the previous and proposed text below.').format(**proposal)
             elif operation=='machine_patch_file':
                 text=self.tr('EDIT MACHINE FILE\nAbsolute path: {path}\nReview the full diff below.').format(**proposal)
             elif operation=='machine_create_file':

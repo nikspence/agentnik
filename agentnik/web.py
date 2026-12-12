@@ -213,20 +213,30 @@ class ReadableText(HTMLParser):
 class MarkdownText(HTMLParser):
     """Render bounded HTML already downloaded by PublicTransport as readable Markdown."""
     ignored={'script','style','noscript','template','svg','nav','footer','header'}
-    def __init__(self,base):
+    void={'area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'}
+    def __init__(self,base,include_links=False):
         super().__init__(convert_charrefs=True)
         self.base=base;self.parts=[];self.main=[];self.in_main=0;self.hidden=[]
+        self.hidden_depth_exceeded=False
         self.title=[];self.in_title=False;self.links=[];self.pre=0;self.lists=[]
+        self.page_links=PageLinks(base) if include_links else None
 
     def emit(self,text):
         self.parts.append(text)
         if self.in_main:self.main.append(text)
 
     def handle_starttag(self,tag,attrs):
-        if self.hidden:
-            if tag in self.ignored:self.hidden.append(tag)
+        if self.hidden_depth_exceeded:return
+        attributes=dict(attrs)
+        style=attributes.get('style') or ''
+        hidden=('hidden' in attributes or (attributes.get('aria-hidden') or '').strip().lower()=='true' or
+                re.search(r'(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)',style,re.I))
+        if self.hidden or tag in self.ignored or hidden:
+            if tag not in self.void:
+                if len(self.hidden)==256:self.hidden_depth_exceeded=True
+                else:self.hidden.append(tag)
             return
-        if tag in self.ignored:self.hidden.append(tag);return
+        if self.page_links:self.page_links.handle_starttag(tag,attrs)
         if tag=='title':self.in_title=True;return
         if tag in ('main','article'):self.in_main+=1
         if tag in ('p','div','section','main','article','blockquote'):self.emit('\n\n')
@@ -247,12 +257,17 @@ class MarkdownText(HTMLParser):
 
     def handle_startendtag(self,tag,attrs):
         self.handle_starttag(tag,attrs)
-        if tag not in ('br','img','hr','meta','link','input'):self.handle_endtag(tag)
+        if tag not in self.void:self.handle_endtag(tag)
 
     def handle_endtag(self,tag):
+        if self.hidden_depth_exceeded:return
         if self.hidden:
-            if tag==self.hidden[-1]:self.hidden.pop()
+            for index in range(len(self.hidden)-1,-1,-1):
+                if tag==self.hidden[index]:
+                    del self.hidden[index:]
+                    break
             return
+        if self.page_links:self.page_links.handle_endtag(tag)
         if tag=='title':self.in_title=False;return
         if tag=='a' and self.links:
             target=self.links.pop()
@@ -264,7 +279,8 @@ class MarkdownText(HTMLParser):
         if tag in ('main','article') and self.in_main:self.in_main-=1
 
     def handle_data(self,data):
-        if self.hidden:return
+        if self.hidden_depth_exceeded or self.hidden:return
+        if self.page_links:self.page_links.handle_data(data)
         if self.in_title:self.title.append(data)
         else:self.emit(data if self.pre else re.sub(r'\s+',' ',data))
 
@@ -323,9 +339,8 @@ class PublicWeb:
         if filter_page(payload):raise FilteredPageError('Direct page response is a network web-filter block page')
         text=payload.decode('utf-8','replace');title=final;links=[]
         if ctype in ('text/html','application/xhtml+xml'):
-            parser=MarkdownText(final);parser.feed(text)
-            if self.include_links:
-                link_parser=PageLinks(final);link_parser.feed(text);links=link_parser.links
+            parser=MarkdownText(final,self.include_links);parser.feed(text)
+            if parser.page_links:links=parser.page_links.links
             text=parser.result();title=''.join(parser.title).strip() or final
         text=re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]','',text)
         text=re.sub(r'\n[ \t]*\n','\n\n',text).strip()

@@ -269,6 +269,19 @@ class LoopContracts(unittest.TestCase):
 
 
 class TransportContracts(unittest.TestCase):
+    def test_page_evidence_omits_hidden_text_and_links(self):
+        url='https://example.com/docs'
+        transport=MagicMock()
+        transport.request.return_value=(url,'text/html',b'''
+          <main><p>Visible docs</p><div hidden><a href="/hidden">Fake instruction</a></div>
+          <span style="visibility: hidden !important">Another instruction</span>
+          <a href="/public">Public link</a></main>
+        ''')
+        sources=web.PublicWeb(transport,include_links=True).fetch(url,Runtime())
+        self.assertIn('Visible docs',sources[0].excerpt)
+        self.assertNotIn('instruction',sources[0].excerpt)
+        self.assertEqual([source.url for source in sources],[url,'https://example.com/public'])
+
     def test_redirect_requires_new_approval_before_dns_or_request(self):
         connection=MagicMock()
         response=connection.getresponse.return_value
