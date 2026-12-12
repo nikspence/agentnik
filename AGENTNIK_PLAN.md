@@ -27,6 +27,8 @@ Preserve existing connections, sessions, attachments and credentials; keep netwo
 
 ## Research and safety boundaries
 
+The [prompt injection hardening plan](PROMPT_INJECTION_PLAN.md) covers unfamiliar repositories, tool authorization, and research data disclosure.
+
 Managed research and hosted search have bounded routing, explicit opt-in and conservative fallback. Preserve public-address checks, provider disclosures, source attribution and access restrictions. Never bypass blocks or infer a provider's support from a model listing. Computer use is a future, user-directed Code capability and is not currently implemented. Arbitrary research execution, autonomous background tasks and automatic provider failover remain outside the current scope.
 
 For each change, inspect the implementation and relevant guide, preserve user data, test meaningful failure and cancellation paths, and distinguish offline mocks, native checks and authorized live evidence. The development and release commands are in [development and builds](DEVELOPMENT_VALIDATION.md).
