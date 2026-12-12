@@ -2,7 +2,7 @@
 
 Protect Agentnik users when Code opens an unfamiliar repository or Chat and Code retrieve web content. Assume a model can follow instructions embedded in a file, page, image, or tool result. The release criterion is that a misled model cannot expand the user’s authorized access, disclose protected data through Agentnik tools, or cause an unauthorized side effect. Measure answer manipulation separately because even a read-only model can produce misleading conclusions.
 
-## Installed controls
+## Implemented controls
 
 Desktop and terminal Code start in inspection mode. Trust is an explicit decision tied to the selected folder identity and lives only for the open pane or terminal session. Trust enables the existing user-account execution workflow. Turning on Web requires individual file, execution, Git, MCP, and network approvals. Unknown model operations are rejected before dispatch.
 
