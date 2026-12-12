@@ -11,8 +11,8 @@ from unittest.mock import MagicMock,patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 HAS_QT=importlib.util.find_spec('PySide6') is not None
 if HAS_QT:
-    from PySide6.QtCore import QTimer,QUrl
-    from PySide6.QtWidgets import QApplication,QDialog,QPlainTextEdit
+    from PySide6.QtCore import QUrl
+    from PySide6.QtWidgets import QApplication,QDialog
     from agentnik.ui import Window,MessageBubble
     from agentnik.research_ui import SearchBackends,WebSettings,ResearchDetails
 from agentnik import core,research,routing
@@ -29,19 +29,6 @@ class RouteDesktop(unittest.TestCase):
         deadline=time.monotonic()+3
         while not predicate() and time.monotonic()<deadline: self.app.processEvents(); time.sleep(.005)
         self.assertTrue(predicate()); self.app.processEvents()
-
-    def approve_hosted_preview(self):
-        previews=[]
-        deadline=time.monotonic()+3
-        def approve():
-            dialog=self.app.activeModalWidget()
-            if isinstance(dialog,QDialog) and dialog.windowTitle()=='Review web request':
-                previews.append(dialog.findChild(QPlainTextEdit).toPlainText())
-                dialog.accept()
-            elif time.monotonic()<deadline:
-                QTimer.singleShot(10,approve)
-        QTimer.singleShot(0,approve)
-        return previews
 
     def test_global_search_preferences_apply_across_tabs_and_preserve_legacy_data(self):
         from agentnik.ui import SettingsDialog
@@ -78,9 +65,8 @@ class RouteDesktop(unittest.TestCase):
             try:
                 w.new_session('chat','test'); tab=w.tabs.currentWidget(); w.show(); self.app.processEvents()
                 tab.web_access.setChecked(True); tab.composer.setPlainText('Find current evidence')
-                previews=self.approve_hosted_preview();tab.submit()
+                tab.submit()
                 self.settle(lambda:tab.job is None)
-                self.assertIn('Find current evidence',previews[0])
                 self.assertEqual(tab.session['messages'][-1]['status'],'ok'); send.assert_called_once()
                 self.assertEqual(research.capability(store.config,tab.active_connection(),'hosted_search').state,'verified')
                 self.assertEqual(research.capability(store.config,tab.active_connection(),'managed_tools').state,'unknown')
@@ -108,9 +94,8 @@ class RouteDesktop(unittest.TestCase):
             try:
                 w.new_session('chat','test'); tab=w.tabs.currentWidget(); w.show(); self.app.processEvents()
                 tab.web_access.setChecked(True); tab.composer.setPlainText('Stream evidence')
-                previews=self.approve_hosted_preview();tab.submit()
+                tab.submit()
                 self.settle(lambda:waiting.is_set() and 'href="https://example.com/"' in tab.live_bubble.text.toHtml())
-                self.assertIn('Stream evidence',previews[0])
                 self.assertIsNotNone(tab.job)
                 release.set(); self.settle(lambda:tab.job is None)
                 self.assertEqual(tab.session['messages'][-1]['research']['annotations'][0]['source_id'],'S1')

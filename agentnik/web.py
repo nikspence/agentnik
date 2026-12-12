@@ -141,17 +141,12 @@ class PublicTransport:
     """No proxies, cookies, provider credentials, automatic redirects, or compression."""
     def request(self,url,runtime,body=None,headers=None,redirects=True):
         for hop in range(runtime.limits.redirects+1):
-            if runtime.review_web_request:
+            if any(runtime.web_secrets):
                 url=public_url(url)
                 payload=body.decode('utf-8') if body is not None else ''
                 disclosed=url+'\n'+payload
                 if any(secret and (secret in disclosed or secret in unquote_plus(disclosed)) for secret in runtime.web_secrets):
                     raise AccessError('Credential transmission blocked')
-                proposal={'operation':'web_request','url':url,'method':'POST' if body is not None else 'GET',
-                          'payload':payload,'redirect':bool(hop)}
-                if not runtime.review_web_request(proposal,runtime):
-                    raise AccessError('Web request declined by the user')
-                runtime.check()
             url,addresses=resolve_public(url,runtime)
             c=PinnedConnection(url,addresses,runtime.timeout())
             p=urlsplit(url); path=p.path+('?' +p.query if p.query else '')

@@ -194,24 +194,15 @@ def fake_result(route,kind=None,partial=False):
 
 
 class RouteContracts(unittest.TestCase):
-    def test_hosted_context_is_reviewed_and_prior_turns_are_never_sent(self):
-        for history,approved in (([],False),([],True),([{'role':'assistant','text':'Private prior answer'}],True)):
-            with self.subTest(history=bool(history),approved=approved):
-                reviewed=[]
-                def review(proposal,runtime):
-                    reviewed.append(proposal)
-                    return approved
-                cfg={**config(),'review_web_request':review,'local_tools':True}
+    def test_isolated_hosted_search_runs_only_for_fresh_text(self):
+        for history in ([],[{'role':'assistant','text':'Private prior answer'}]):
+            with self.subTest(history=bool(history)):
+                cfg={**config(),'isolate_web':True,'local_tools':True}
                 messages=[*history,{'role':'user','text':'Search for public documentation'}]
                 with patch.object(hosted,'run_hosted',return_value=fake_result('hosted')) as request,patch.object(research,'run_managed') as managed:
                     routing.run(C,messages,'web-test-key',lambda value:None,threading.Event(),cfg,'Provider only',SPECS,'public_fetch')
                 managed.assert_not_called()
-                if history:
-                    self.assertEqual(reviewed,[])
-                else:
-                    self.assertEqual([item['prompt'] for item in reviewed],['Search for public documentation'])
-                self.assertEqual(request.call_count,int(approved and not history))
-
+                self.assertEqual(request.call_count,int(not history))
     def execute(self,policy='Provider first',first=None,managed=None,c=C,cfg=None,**kwargs):
         order=[]; identities=[]
         def h(c,*args,**kw): order.append('hosted'); identities.append(dict(c)); return first() if first else fake_result('hosted')

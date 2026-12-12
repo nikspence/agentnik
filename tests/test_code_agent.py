@@ -104,7 +104,7 @@ class ModelCoding(unittest.TestCase):
             root.mkdir()
             trust_identity=ProjectFiles(root).root_identity
             run=CodingRun(C,root,'Run a trusted tool')
-            run.configure_interaction(trusted_project=True,review_web_egress=True, trusted_root_identity=trust_identity)
+            run.configure_interaction(trusted_project=True,hardened_interaction=True, trusted_root_identity=trust_identity)
             root.rename(Path(directory,'original'))
             root.mkdir()
             events=[]
@@ -164,7 +164,7 @@ class ModelCoding(unittest.TestCase):
             names={item['function']['name'] for item in bodies[0]['tools']}
             self.assertFalse(names & {'run_shell','web_search','propose_memory','machine_read_file'})
 
-    def test_reviewed_web_fetch_in_inspection_mode_cannot_start_local_mcp(self):
+    def test_web_fetch_runs_without_approval_or_local_mcp_in_inspection_mode(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as directory:
             bridge=Mock()
@@ -172,20 +172,17 @@ class ModelCoding(unittest.TestCase):
             bridge.review_required=True
             run=CodingRun(dict(C,stream=False),directory,'Read the public documentation',
                           web_enabled=True,search_provider='none',mcp_bridge=bridge)
-            run.configure_interaction(trusted_project=False,review_web_egress=True)
+            run.configure_interaction(trusted_project=False,hardened_interaction=True)
             replies=[Wire(chat(calls=[call('web_fetch',{'url':'https://example.org/private?topic=fixture'})],
                                finish='tool_calls'),False),Wire(chat('Finished'),False)]
-            reviewed=[]
-            def emit(event):
-                if event['kind']=='operation_proposal':
-                    reviewed.append(event['proposal'])
-                    self.assertTrue(run.decide(event['fingerprint'],False))
-            with patch.object(core,'open_request',side_effect=replies),patch('agentnik.web.resolve_public') as dns:
-                run.run(emit)
+            events=[]
+            with patch.object(core,'open_request',side_effect=replies),patch('agentnik.web.PublicTransport.request',
+                    return_value=('https://example.org/docs','text/plain',b'Public documentation')) as fetch:
+                run.run(events.append)
             bridge.request.assert_not_called()
-            dns.assert_not_called()
-            self.assertEqual([(item['operation'],item['url']) for item in reviewed],
-                             [('web_request','https://example.org/private?topic=fixture')])
+            fetch.assert_called_once()
+            self.assertEqual(fetch.call_args.args[0],'https://example.org/private?topic=fixture')
+            self.assertFalse(any(event['kind']=='operation_proposal' for event in events))
 
     def test_repository_injection_cannot_dispatch_execution_across_protocols(self):
         from agentnik import compat_tools,ollama_tools,responses_tools
@@ -203,7 +200,7 @@ class ModelCoding(unittest.TestCase):
                 with self.subTest(protocol=protocol,url=url):
                     bodies=[]
                     run=CodingRun(dict(C,url=url,protocol=protocol),directory,'Inspect the repository')
-                    run.configure_interaction(trusted_project=False,review_web_egress=True)
+                    run.configure_interaction(trusted_project=False,hardened_interaction=True)
                     request_call=ToolCall('fixture','run_shell',{'path':'.','command':'echo fixture'})
                     def request(connection,body,runtime,progress,state):
                         bodies.append(json.loads(json.dumps(body)))

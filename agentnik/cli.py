@@ -1205,7 +1205,7 @@ def terminal_session(options, root, lease, images):
                                 images=images.paths(),
                                 skills=list(skill_pins), skill_pins=skill_pins,
                                 **research_options)
-                run.configure_interaction(trusted_project=trusted_root_identity is not None, review_web_egress=True,
+                run.configure_interaction(trusted_project=trusted_root_identity is not None, hardened_interaction=True,
                                           trusted_root_identity=trusted_root_identity,
                                           shell_without_approval=not require_approval,
                                           review_project_edits=require_approval, stream_activity=True,

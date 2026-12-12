@@ -64,8 +64,8 @@ def run(c,messages,key,emit,cancel,config,policy,backends,access_policy,limits=N
     specs=copy.deepcopy(backends if backends is not None else [{'id':'ollama-search','kind':'ollama','name':'Ollama search','key':key}])
     if len(specs)>5: raise ValueError('At most five managed search backends are supported')
     secrets=(c.get('api_key',''),key,*[b.get('key','') for b in specs],*getattr(image_tool,'secret_values',[]))
-    review_web=config.get('review_web_request')
-    runtime.review_web_request=review_web
+    isolate_web=config.get('isolate_web')
+    runtime.isolate_web=bool(isolate_web)
     runtime.web_secrets=secrets
     order={'Provider first':['hosted','managed'],'Agentnik first':['managed','hosted'],
            'Provider only':['hosted'],'Agentnik only':['managed']}[policy]
@@ -88,16 +88,13 @@ def run(c,messages,key,emit,cancel,config,policy,backends,access_policy,limits=N
         for route in order:
             runtime.check()
             reason=('MCP First requires managed tools to check name conflicts' if route=='hosted' and mcp and config.get('mcp_priority','first')=='first' else eligible(route,c,config,specs,access_policy))
-            if route=='hosted' and review_web and not reason:
+            if route=='hosted' and isolate_web and not reason:
                 if len(messages)!=1 or messages[0].get('role')!='user' or any(messages[0].get(field) for field in ('images','documents')):
                     reason='Hosted search requires a fresh text-only request.'
                 else:
                     prompt=messages[0].get('text','')
                     if any(secret and secret in prompt for secret in secrets):
                         reason='Hosted search request contains a configured credential.'
-                    elif not review_web({'operation':'hosted_search','url':core.base_url(c['url']),
-                                         'model':c['model'],'prompt':prompt},runtime):
-                        reason='Hosted search request declined.'
             if reason:
                 attempts.append({'route':route,'status':'skipped','reason':reason,'started_at':utc_now(),'ended_at':utc_now()})
                 notice('route_skipped',route+': '+reason); continue
@@ -109,7 +106,7 @@ def run(c,messages,key,emit,cancel,config,policy,backends,access_policy,limits=N
                     service=backend or OrderedSearch(specs,allow_fallback=True)
                     last=research.run_managed(c,messages,key,lambda v:emit(merged(v)),cancel,backend=service,runtime=runtime,local_tools=bool(config.get('local_tools')),mcp=mcp,mcp_priority=config.get('mcp_priority','first'),image_tool=image_tool)
                 else:
-                    last=research.run_managed(c,messages,key,lambda v:emit(merged(v)),cancel,runtime=runtime,local_tools=True,web_tools=False,mcp=mcp,hosted_web=True,mcp_priority=config.get('mcp_priority','first'),image_tool=image_tool) if not review_web and (config.get('local_tools') or image_tool) else hosted.run_hosted(c,messages,key,lambda v:emit(merged(v)),cancel,runtime=runtime)
+                    last=research.run_managed(c,messages,key,lambda v:emit(merged(v)),cancel,runtime=runtime,local_tools=True,web_tools=False,mcp=mcp,hosted_web=True,mcp_priority=config.get('mcp_priority','first'),image_tool=image_tool) if not isolate_web and (config.get('local_tools') or image_tool) else hosted.run_hosted(c,messages,key,lambda v:emit(merged(v)),cancel,runtime=runtime)
                 state=last['research']; capability_state=state.get('capability_state')
                 if capability_state in ('verified','unsupported'):
                     updates.append({'field':'hosted_search' if route=='hosted' else 'managed_tools','state':capability_state,

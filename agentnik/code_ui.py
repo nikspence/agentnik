@@ -1338,7 +1338,7 @@ class CodeTab(QWidget):
     def launch(self,run,notice):
         if isinstance(run,CodingRun):
             self.session.pop('coding_resume_reviewed',None)
-            run.configure_interaction(trusted_project=self.trust_project.isChecked(),review_web_egress=True,
+            run.configure_interaction(trusted_project=self.trust_project.isChecked(),hardened_interaction=True,
                                       trusted_root_identity=self.trusted_root_identity,
                                       shell_without_approval=self.shell_auto.isChecked(),
                                       show_thinking=self.show_thinking.isChecked(),
@@ -1347,7 +1347,7 @@ class CodeTab(QWidget):
             if not run.trusted_project:
                 notice=self.tr('Project inspection started. File changes require review. Repository content goes to the selected model.')
             elif run.mixed_research:
-                notice=self.tr('Code with web research started. File changes, execution, and outbound web requests require review. Repository content goes to the selected model.')
+                notice=self.tr('Code with web research started. File changes and execution require review. Repository content goes to the selected model.')
             self.session['coding_subagents']=[];self.refresh_subagents()
             history=self.session.setdefault('coding_skill_history',[])
             history.append({'run_id':run.run_id,'skills':[]});self.session['coding_skill_history']=history[-32:]
@@ -1622,11 +1622,9 @@ class CodeTab(QWidget):
             self.advice_fingerprint=self.pending_fingerprint if operation=='run_shell' else None
             if operation=='run_shell':self.show_advice()
             else:self.advice_label.hide()
-            self.diff.setPlainText(proposal.get('payload','') if operation=='web_request' else proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
-            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory','write_note','delete_note','web_request'))
-            if operation=='web_request':
-                text=self.tr('SEND WEB REQUEST\nMethod: {method}\nDestination: {url}').format(**proposal)
-            elif operation=='propose_memory':
+            self.diff.setPlainText(proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
+            self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory','write_note','delete_note'))
+            if operation=='propose_memory':
                 text=self.tr('SAVE PROJECT MEMORY\nReview the previous and proposed entries below.')
             elif operation in ('write_note','delete_note'):
                 text=self.tr('CHANGE WORKING NOTE\nName: {name}\nReview the previous and proposed text below.').format(**proposal)
