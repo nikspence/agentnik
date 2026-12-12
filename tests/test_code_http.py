@@ -69,3 +69,52 @@ class DownloadTests(unittest.TestCase):
                 if approved:
                     self.assertEqual(path.read_bytes(), payload)
                     self.assertIn('sha256', json.dumps(bodies[-1]))
+
+
+class HTTPRequestTests(unittest.TestCase):
+    def test_head_returns_status_without_reading_body(self):
+        connection = Mock(sock=None)
+        reply = response(b'unused data')
+        reply.status = 405
+        reply.read1 = Mock(side_effect=AssertionError('HEAD must not read the body'))
+        connection.getresponse.return_value = reply
+        with (
+            patch.object(code_http, 'resolve_public', return_value=('https://example.org/api?q=1', [])),
+            patch.object(code_http, 'PinnedConnection', return_value=connection),
+        ):
+            result, data = code_http.exchange('HEAD','https://example.org/api?q=1',{},None,Runtime())
+        self.assertEqual(result['status'],405)
+        self.assertIsNone(data)
+        connection.request.assert_called_once_with('HEAD','/api?q=1',body=None,headers={'Accept-Encoding':'identity'})
+        reply.read1.assert_not_called()
+
+    def test_api_permissions_are_enforced_before_network(self):
+        for method, trusted, approved, expected in (
+            ('GET',False,False,1), ('PUT',False,True,0), ('POST',True,False,0),
+            ('PUT',True,True,1), ('PATCH',True,True,1), ('DELETE',True,True,1),
+        ):
+            with self.subTest(method=method,trusted=trusted,approved=approved), tempfile.TemporaryDirectory() as directory:
+                run = CodingRun(dict(C, stream=False), directory, 'Test the API', web_enabled=True)
+                run.configure_interaction(trusted_project=trusted,hardened_interaction=True)
+                args={'method':method,'url':'https://example.org/api','headers':'{}','body':'','path':''}
+                replies=[Wire(chat(calls=[call('http_request',args)],finish='tool_calls'),False),Wire(chat('Done'),False)]
+                proposals=[]
+
+                def emit(event):
+                    if event['kind']=='operation_proposal':
+                        proposals.append(event['proposal'])
+                        run.decide(event['fingerprint'],approved)
+
+                with (
+                    patch.object(core,'open_request',side_effect=replies),
+                    patch.object(code_http,'exchange',return_value=({'status':200},b'')) as exchange,
+                ):
+                    run.run(emit)
+                self.assertEqual(exchange.call_count,expected)
+                self.assertEqual(len(proposals),int(trusted and method!='GET'))
+
+    def test_request_rejects_authentication_and_transport_headers(self):
+        args={'method':'POST','url':'https://example.org/api','body':'{}','path':''}
+        for name in ('Authorization','Host','Cookie','Transfer-Encoding'):
+            with self.subTest(name=name),self.assertRaisesRegex(ValueError,'restricted'):
+                code_http.prepare_request({**args,'headers':json.dumps({name:'fixture'})},())

@@ -644,7 +644,7 @@ INSPECTION_TOOLS = frozenset((
     'read_skill_resource', 'get_test_report', 'view_image',
 ))
 REVIEWED_PROJECT_TOOLS = frozenset(('apply_patch', 'write_file', 'create_directory',
-    'delete_file', 'rename_file', 'move_file', 'rename_directory', 'move_directory', 'download_file'))
+    'delete_file', 'rename_file', 'move_file', 'rename_directory', 'move_directory', 'download_file', 'http_request'))
 EXECUTION_CONFIG = frozenset(('agents.md', 'skill.md', 'makefile', 'gnumakefile',
     'justfile', 'dockerfile', 'package.json', 'pyproject.toml', 'setup.py',
     'setup.cfg', 'tox.ini', 'noxfile.py', 'build.gradle', 'settings.gradle',
@@ -993,6 +993,12 @@ class CodingRun:
                 available_tools.append(CodeTool('download_file',
                     'Download a public URL into a new project file after user review. Returns only file metadata. '
                     'Use a project-relative path in an existing directory. Never overwrites.',('url','path')))
+                available_tools.append(CodeTool('http_request',
+                    'Send an HTTP request to a public URL. GET and HEAD without a file are automatic. '
+                    'POST, PUT, PATCH, and DELETE require project trust and review. headers is a JSON object of '
+                    'strings, body is text, and path is an optional new project file for raw response bytes. '
+                    'Use empty strings for omitted fields. Returns status and a bounded text preview or file metadata. '
+                    'Does not follow redirects or retry submissions.',('method','url','headers','body','path')))
                 fetcher=PublicWeb(include_links=True)
                 service=OrderedSearch(self.web_backends) if self.search_provider in ('ollama','managed') else GoogleWeb() if self.search_provider=='google' else None
                 page_reader=PageFetcher(self.web_backends,direct=fetcher,allow_external=self.search_provider!='none',allow_filtered_fallback=False)
@@ -1867,6 +1873,36 @@ class CodingRun:
                             # The coding loop already charged this call while validating its batch.
                             event('output',text='Parallel search: '+call.name)
                             result=runtime.wait(lambda:parallel_tools.invoke(call.name,args,runtime));runtime.check()
+                        elif call.name=='http_request':
+                            from . import code_http
+                            method,url,headers,body=code_http.prepare_request(args,secrets)
+                            path=args['path']
+                            changes_server=method not in code_http.READ_METHODS
+                            if changes_server and not self.trusted_project:
+                                raise ProjectToolError('This HTTP method requires a trusted project.')
+                            snapshot=code_http.destination_snapshot(files,path) if path else None
+                            if changes_server or path:
+                                proposal={'operation':'http_request','method':method,'url':url,
+                                          'headers':headers,'body':args['body']}
+                                if path:proposal.update(path=path,cwd=str(files.root))
+                                if not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
+                                    raise ProjectToolError('HTTP request declined by the user')
+                            try:
+                                result,data=runtime.wait(lambda:code_http.exchange(
+                                    method,url,headers,body,runtime,save_response=bool(path)))
+                            except (OSError,ResearchError) as exc:
+                                if isinstance(exc,(LimitError,InterruptedError)):raise
+                                raise ProjectToolError(str(exc) if isinstance(exc,ResearchError) else
+                                    'HTTP connection failed. The request may have reached the server. Inspect before repeating.') from None
+                            if path and data is not None:
+                                try:
+                                    code_http.block_credentials(data.decode('utf-8','replace'),secrets)
+                                    metadata=code_http.publish(files,path,snapshot,data,result['content_type'],check_project_mutation)
+                                    result['file']=metadata
+                                    applied_event('HTTP response',path)
+                                except (OSError,ValueError) as exc:
+                                    if isinstance(exc,LimitError):raise
+                                    result['file_error']='Response received but could not be saved. Do not repeat the request to recover the file.'
                         elif call.name=='download_file':
                             from . import code_http
                             url=code_http.public_url(args['url']);path=args['path']

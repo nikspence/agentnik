@@ -1639,6 +1639,12 @@ class CodeTab(QWidget):
             self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory','write_note','delete_note'))
             if operation=='download_file':
                 text=self.tr('DOWNLOAD FILE\nSource: {url}\nProject: {cwd}\nDestination: {path}').format(**proposal)
+            elif operation=='http_request':
+                text=self.tr('SEND HTTP REQUEST\nMethod: {method}\nURL: {url}').format(**proposal)
+                if proposal.get('path'):
+                    text+='\n'+self.tr('Save response to {path} in {cwd}').format(**proposal)
+                self.diff.setPlainText(json.dumps({'headers':proposal['headers'],'body':proposal['body']},ensure_ascii=True,indent=2))
+                self.diff.show()
             elif operation=='propose_memory':
                 text=self.tr('SAVE PROJECT MEMORY\nReview the previous and proposed entries below.')
             elif operation in ('write_note','delete_note'):
