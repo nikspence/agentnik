@@ -1637,7 +1637,9 @@ class CodeTab(QWidget):
             else:self.advice_label.hide()
             self.diff.setPlainText(proposal.get('diff',proposal.get('content','') if operation=='machine_create_file' else ''))
             self.diff.setVisible(operation in ('delete_file','git_commit','git_commit_staged','git_stage','git_unstage','machine_patch_file','machine_create_file','propose_memory','write_note','delete_note'))
-            if operation=='propose_memory':
+            if operation=='download_file':
+                text=self.tr('DOWNLOAD FILE\nSource: {url}\nProject: {cwd}\nDestination: {path}').format(**proposal)
+            elif operation=='propose_memory':
                 text=self.tr('SAVE PROJECT MEMORY\nReview the previous and proposed entries below.')
             elif operation in ('write_note','delete_note'):
                 text=self.tr('CHANGE WORKING NOTE\nName: {name}\nReview the previous and proposed text below.').format(**proposal)

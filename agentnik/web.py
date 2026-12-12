@@ -111,7 +111,8 @@ class PagePayload(bytes):
         value=super().__new__(cls,data);value.truncated=truncated;return value
 
 
-def read_bounded(response,connection,runtime,allow_partial=False):
+def read_bounded(response,connection,runtime,allow_partial=False,*,byte_limit=None,require_complete=False):
+    limit=runtime.limits.response_bytes if byte_limit is None else byte_limit
     encoding=response.getheader('Content-Encoding','identity').lower()
     if encoding not in ('','identity'): raise AccessError('Compressed page responses are not accepted')
     length=response.getheader('Content-Length');size=None
@@ -119,21 +120,23 @@ def read_bounded(response,connection,runtime,allow_partial=False):
         try: size=int(length)
         except ValueError: raise ResearchError('Invalid response length') from None
         if size<0:raise ResearchError('Invalid response length')
-        if size>runtime.limits.response_bytes and not allow_partial:raise LimitError('Page response byte limit reached')
+        if size>limit and not allow_partial:raise LimitError('Page response byte limit reached')
     data=bytearray(); deadline=time.monotonic()+runtime.timeout()
     while True:
         runtime.check()
         left=deadline-time.monotonic()
         if left<=0: raise LimitError('Page request time limit reached')
         if connection.sock: connection.sock.settimeout(min(left,runtime.timeout()))
-        chunk=response.read1(min(16384,runtime.limits.response_bytes+1-len(data)))
+        chunk=response.read1(min(16384,limit+1-len(data)))
         runtime.check()
         if not chunk: break
         runtime.charge('retrieved_bytes',len(chunk),runtime.limits.retrieved_bytes)
         data.extend(chunk)
-        if len(data)>runtime.limits.response_bytes:
-            if allow_partial:return PagePayload(data[:runtime.limits.response_bytes],True)
+        if len(data)>limit:
+            if allow_partial:return PagePayload(data[:limit],True)
             raise LimitError('Page response byte limit reached')
+    if require_complete and size is not None and size!=len(data):
+        raise ResearchError('Incomplete HTTP response')
     return PagePayload(data,size is not None and size>len(data)) if allow_partial else bytes(data)
 
 

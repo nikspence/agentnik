@@ -644,7 +644,7 @@ INSPECTION_TOOLS = frozenset((
     'read_skill_resource', 'get_test_report', 'view_image',
 ))
 REVIEWED_PROJECT_TOOLS = frozenset(('apply_patch', 'write_file', 'create_directory',
-    'delete_file', 'rename_file', 'move_file', 'rename_directory', 'move_directory'))
+    'delete_file', 'rename_file', 'move_file', 'rename_directory', 'move_directory', 'download_file'))
 EXECUTION_CONFIG = frozenset(('agents.md', 'skill.md', 'makefile', 'gnumakefile',
     'justfile', 'dockerfile', 'package.json', 'pyproject.toml', 'setup.py',
     'setup.cfg', 'tox.ini', 'noxfile.py', 'build.gradle', 'settings.gradle',
@@ -990,6 +990,9 @@ class CodingRun:
                 available_tools=[CodeTool(tool.name,tool.description+' Choose an exact selected server name.',('server',)+tool.fields) if isinstance(tool,CodeTool) and tool.name.startswith('mcp_') else tool for tool in available_tools]
             web_registry=None
             if self.web_enabled and (self.trusted_project or self.hardened_interaction):
+                available_tools.append(CodeTool('download_file',
+                    'Download a public URL into a new project file after user review. Returns only file metadata. '
+                    'Use a project-relative path in an existing directory. Never overwrites.',('url','path')))
                 fetcher=PublicWeb(include_links=True)
                 service=OrderedSearch(self.web_backends) if self.search_provider in ('ollama','managed') else GoogleWeb() if self.search_provider=='google' else None
                 page_reader=PageFetcher(self.web_backends,direct=fetcher,allow_external=self.search_provider!='none',allow_filtered_fallback=False)
@@ -1388,7 +1391,7 @@ class CodingRun:
                                 raise ProjectToolError(message)
                         if self.goal and self.goal_status in ('completed','blocked') and call.name!='set_goal_status':raise ProjectToolError('The goal has a terminal status. Set it active before taking further steps.')
                         if batch_invalid:raise ProjectToolError(validation_error or 'This call was not executed because another call in the batch had invalid arguments. Correct the batch before retrying.')
-                        if self.selected_track and call.name in ('write_file','apply_patch','delete_file','create_directory','rename_file','move_file','rename_directory','move_directory','image_gen'):
+                        if self.selected_track and call.name in REVIEWED_PROJECT_TOOLS | {'image_gen'}:
                             protected=files.root/'agentnik-plans'
                             for key in ('path','destination'):
                                 if key in args:
@@ -1864,6 +1867,21 @@ class CodingRun:
                             # The coding loop already charged this call while validating its batch.
                             event('output',text='Parallel search: '+call.name)
                             result=runtime.wait(lambda:parallel_tools.invoke(call.name,args,runtime));runtime.check()
+                        elif call.name=='download_file':
+                            from . import code_http
+                            url=code_http.public_url(args['url']);path=args['path']
+                            code_http.block_credentials(url,secrets)
+                            snapshot=code_http.destination_snapshot(files,path)
+                            proposal={'operation':'download_file','url':url,'path':path,'cwd':str(files.root)}
+                            if not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
+                                raise ProjectToolError('Download declined by the user')
+                            try:
+                                media_type,data=runtime.wait(lambda:code_http.download(url,runtime,secrets))
+                            except (OSError,ResearchError) as exc:
+                                if isinstance(exc,(LimitError,InterruptedError)):raise
+                                raise ProjectToolError(str(exc) if isinstance(exc,ResearchError) else 'Download connection failed') from None
+                            result=code_http.publish(files,path,snapshot,data,media_type,check_project_mutation)
+                            applied_event('download',path)
                         elif call.name in ('web_search','web_fetch'):
                             research_action=call.name
                             value=next(iter(args.values()))

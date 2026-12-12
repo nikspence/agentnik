@@ -447,6 +447,8 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
                     fields = ("operation", "path", "content")
                 elif proposal.get("operation") == "machine_create_directory":
                     fields = ("operation", "path")
+                elif proposal.get("operation") == "download_file":
+                    fields = ("operation", "url", "cwd", "path")
                 elif proposal.get("operation") in ("delete_file", "create_directory", "move_file", "move_directory"):
                     fields = ("operation", "cwd", "path", "destination", "entries")
                 elif proposal.get("operation") in ("git_stage", "git_unstage", "git_create_branch",
