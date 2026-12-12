@@ -133,7 +133,7 @@ class MessageText(QTextBrowser):
     def set_content(self,text,markdown=False):
         if markdown:
             flags=QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
-            self.setMarkdown(text,flags)
+            self.document().setMarkdown(text,flags)
             # Qt imports fenced code as unbreakable preformatted lines. Allow
             # wrapping so long code stays visible without an inner scrollbar.
             block = self.document().begin()

@@ -245,19 +245,32 @@ class ProjectFiles:
     def __init__(self,root):
         original=Path(root).absolute();self.root=original.resolve(strict=True);self.observed={}
         if not self.root.is_dir() or os.path.normcase(str(original))!=os.path.normcase(str(self.root)):raise ValueError('Project location changed; reselect the folder')
+        self.root_identity=self.directory_identity(self.root)
+
+    @staticmethod
+    def directory_identity(path):
+        info=path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info,'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError('Linked directories are unavailable')
+        return info.st_dev,info.st_ino
 
     def path(self,relative):
         if not isinstance(relative,str) or len(relative)>1024 or any(ord(ch)<32 or ord(ch)==127 for ch in relative):raise ValueError('Invalid project path')
         p=Path(relative)
         if p.is_absolute() or p.drive or '..' in p.parts:raise ValueError('Use a project-relative path without traversal')
+        if self.directory_identity(self.root)!=self.root_identity or self.root.resolve()!=self.root:
+            raise ValueError('Project location changed; reselect the folder')
         target=self.root
         blocked={'.git','.aws','.codex','.agentnik','.venv','.venv-build','node_modules','.npmrc','credentials','auth.json'}
         for part in p.parts:
             lower=part.lower()
-            if ':' in part or lower.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]}:raise ValueError('Reserved project path')
+            if ':' in part or part.endswith((' ','.')) or lower.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]}:raise ValueError('Reserved project path')
             if lower in blocked or lower.startswith('.env') or Path(lower).suffix in ('.pem','.key','.p12','.pfx'):raise ValueError('Sensitive or excluded project path')
             target=target/part
-            if target.is_symlink() or getattr(target,'is_junction',lambda:False)():raise ValueError('Linked paths are unavailable')
+            try:info=target.lstat()
+            except FileNotFoundError:continue
+            if stat.S_ISLNK(info.st_mode) or getattr(info,'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError('Linked paths are unavailable')
         target.resolve().relative_to(self.root)
         if target.exists() and target.is_file() and target.stat().st_nlink>1:raise ValueError('Hard-linked files are unavailable')
         return target
@@ -789,10 +802,10 @@ class CodingRun:
             value=self._git_credentials;self._git_credentials=None;return value
 
     def review(self,proposal,emit,runtime,kind='edit_proposal'):
-        fingerprint=hashlib.sha256(json.dumps({'run_id':self.run_id,'proposal':proposal},sort_keys=True).encode()).hexdigest()
-        if fingerprint in self.denied:return False
+        proposal_key=hashlib.sha256(json.dumps({'run_id':self.run_id,'proposal':proposal},sort_keys=True).encode()).hexdigest()
+        fingerprint=proposal_key+uuid.uuid4().hex
         with self.lock:
-            if self.steering:return False
+            if self.steering or proposal_key in self.denied:return False
             operation=proposal.get('operation')
             automatic_mcp=(kind=='operation_proposal' and operation in MCP_APPROVAL_OPERATIONS and proposal.get('server') in self.mcp_run_allowed)
             automatic_git=(kind=='operation_proposal' and operation in LOCAL_GIT_APPROVAL_OPERATIONS and self.local_git_run_allowed)
@@ -804,25 +817,25 @@ class CodingRun:
                   'MCP server allowed for this run: '+proposal['server']+' · '+operation+(' · '+proposal['tool'] if proposal.get('tool') else ''))
             emit({'kind':'output','text':text})
             return True
-        emit({'kind':kind,'fingerprint':fingerprint,'proposal':proposal})
         try:
+            emit({'kind':kind,'fingerprint':fingerprint,'proposal':proposal})
             while not self.decision.wait(.05):runtime.check()
             runtime.check()
             with self.lock:
                 allowed=self.answer is True
                 steered=self.answer_steered
-                if not allowed and not steered:self.denied.add(fingerprint)
+                if not allowed and not steered:self.denied.add(proposal_key)
             if steered:emit({'kind':'approval_invalidated','fingerprint':fingerprint})
             return allowed
         finally:
             with self.lock:self.pending=None
 
     def review_shell(self,proposal,emit,runtime):
-        fingerprint=hashlib.sha256(json.dumps({'run_id':self.run_id,'proposal':proposal},sort_keys=True).encode()).hexdigest()
-        if fingerprint in self.denied:return False
+        proposal_key=hashlib.sha256(json.dumps({'run_id':self.run_id,'proposal':proposal},sort_keys=True).encode()).hexdigest()
+        fingerprint=proposal_key+uuid.uuid4().hex
         announced=False
         with self.lock:
-            if self.steering:return False
+            if self.steering or proposal_key in self.denied:return False
             self.pending=(fingerprint,proposal);self.answer=None;self.answer_steered=False;self.decision.clear()
         try:
             while True:
@@ -833,7 +846,7 @@ class CodingRun:
                     if answer is not None or automatic:
                         self.shell_automatic_last=automatic
                         steered=self.answer_steered
-                        if answer is False and not steered:self.denied.add(fingerprint)
+                        if answer is False and not steered:self.denied.add(proposal_key)
                         break
                     self.decision.clear()
                 if not announced:
@@ -1051,8 +1064,11 @@ class CodingRun:
             else:body['messages'].insert(0,{'role':'system','content':instructions});body['tools']=[t.wire() for t in available_tools]
             if self.review_web_egress:
                 runtime.web_secrets=secrets
-                runtime.review_web_request=lambda proposal,request_runtime:self.review(
-                    proposal,lambda e:event(e.pop('kind'),**e),request_runtime,'operation_proposal')
+                def review_web_request(proposal,request_runtime):
+                    approved=self.review(proposal,lambda e:event(e.pop('kind'),**e),request_runtime,'operation_proposal')
+                    with self.lock:
+                        return approved and not self.steering
+                runtime.review_web_request=review_web_request
             hosted_active=self.trusted_project and not self.review_web_egress and self.hosted_search and protocol=='responses'
             if hosted_active:
                 body['tools']=[tool for tool in body['tools'] if tool.get('name')!='web_search']+[{'type':'web_search'}]
@@ -1237,7 +1253,9 @@ class CodingRun:
                         encoded=json.dumps(args,ensure_ascii=False)
                         if any(secret and secret in encoded for secret in secrets):raise PermissionError('Credential transmission blocked')
                         definition=next((d for d in available_tools if d.name==call.name),None)
-                        if definition is None:validation_error='Unknown or unavailable tool. Choose a tool from the supplied definitions.'
+                        if definition is None:
+                            event('output',text='Blocked model tool request: operation unavailable in this run.')
+                            validation_error='Unknown or unavailable tool. Choose a tool from the supplied definitions.'
                         elif call.name in ('web_search','web_fetch') or call.name.startswith('parallel_'):
                             args=web_registry.validate(ToolCall(call.id,call.name,args),runtime.limits)
                         elif not isinstance(args,dict) or set(args)!=set(definition.fields):
@@ -2175,13 +2193,14 @@ class CodingRun:
                             if not cwd.is_dir() or not command.strip() or len(command.encode('utf-8'))>4096 or any((ord(ch)<32 and ch not in '\n\r\t') or 127<=ord(ch)<=159 or unicodedata.bidirectional(ch) in ('LRE','RLE','LRO','RLO','PDF','LRI','RLI','FSI','PDI') for ch in command):
                                 raise ProjectToolError('Invalid command or working directory. Use an existing project directory and a nonempty command without control characters.')
                             environment=shell.snapshot_environment()
+                            cwd_identity=files.directory_identity(cwd)
                             proposal={'operation':'run_shell','cwd':str(cwd),'path':args['path'],'command':command,'shell':shell.shell_path(),'environment_keys':sorted(environment),'environment_hash':hashlib.sha256(json.dumps(environment,sort_keys=True).encode()).hexdigest(),'max_seconds':int(max(0,min(shell.MAX_SECONDS,runtime.limits.turn_seconds-(time.monotonic()-runtime.started)))),'max_output_bytes':shell.MAX_OUTPUT}
                             if runtime.external_deadline is not None:proposal['max_seconds']=min(proposal['max_seconds'],max(0,int(runtime.external_deadline-time.monotonic())))
                             if call.name=='run_tests':proposal.update(purpose='tests',test_format=args['format'])
                             while True:
                                 allowed=review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal');runtime.check()
                                 if not allowed:break
-                                if str(files.path(args['path']))!=proposal['cwd'] or not cwd.is_dir():raise ValueError('Command working directory changed after review')
+                                if str(files.path(args['path']))!=proposal['cwd'] or files.directory_identity(cwd)!=cwd_identity:raise ValueError('Command working directory changed after review')
                                 # This locked decision is the dispatch boundary. Later changes affect the next command.
                                 with self.lock:
                                     if self.steering:allowed=False;dispatch=False

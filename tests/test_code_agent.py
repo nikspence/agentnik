@@ -16,6 +16,16 @@ def call(name,args,ident='call-1'):
     return {'id':ident,'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
 
 class ProjectBoundaries(unittest.TestCase):
+    def test_replaced_project_root_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory,'project')
+            root.mkdir()
+            files=ProjectFiles(root)
+            root.rename(Path(directory,'original'))
+            root.mkdir()
+            with self.assertRaisesRegex(ValueError,'Project location changed'):
+                files.path('.')
+
     def test_delete_and_directory_creation_recheck_approved_state(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);path=root/'file.txt';path.write_text('before\n');files=ProjectFiles(directory)
@@ -88,6 +98,22 @@ class ProjectBoundaries(unittest.TestCase):
             with self.assertRaises(ValueError):files.read('binary')
 
 class ModelCoding(unittest.TestCase):
+    def test_identical_approval_has_a_new_decision_token(self):
+        from agentnik.tools import Runtime
+        with tempfile.TemporaryDirectory() as directory:
+            run=CodingRun(C,directory,'Inspect')
+            proposal={'operation':'web_request','url':'https://example.com/'}
+            fingerprints=[]
+            def emit(event):
+                current=event['fingerprint']
+                if fingerprints:
+                    self.assertFalse(run.decide(fingerprints[-1],True))
+                fingerprints.append(current)
+                self.assertTrue(run.decide(current,True))
+            self.assertTrue(run.review(proposal,emit,Runtime()))
+            self.assertTrue(run.review(proposal,emit,Runtime()))
+            self.assertNotEqual(*fingerprints)
+
     def test_unfamiliar_project_blocks_unadvertised_actions_and_reviews_edits(self):
         with tempfile.TemporaryDirectory() as directory:
             run=CodingRun(dict(C,stream=False),directory,'Inspect this project',
