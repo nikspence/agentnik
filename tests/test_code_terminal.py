@@ -189,7 +189,7 @@ class TerminalRunTests(unittest.TestCase):
                 store.db.close()
 
             composer = Mock()
-            composer.prompt.side_effect = ["/sessions", "/continue", "/scope machine", "/connection Other",
+            composer.prompt.side_effect = ["/sessions", "/continue", "/trust on", "/scope machine", "/connection Other",
                                            "/continue", "/connection Fixture", "/permissions allow-all",
                                            "/settings limits all unlimited", "/model replacement", "/continue", "/exit"]
             done = call("set_goal_status", {"status": "completed", "detail": "Current state reviewed."})
@@ -266,7 +266,7 @@ class TerminalRunTests(unittest.TestCase):
                 store.db.close()
             composer = Mock()
             composer.prompt.side_effect = [
-                "/connection Fixture", "Initial project task", "/scope machine", "/context",
+                "/connection Fixture", "Initial project task", "/trust on", "/scope machine", "/context",
                 "Machine diagnostic task", "/scope project", "Follow up on project",
                 "/scope machine", "Last machine task", "/exit",
             ]
@@ -501,7 +501,7 @@ class TerminalRunTests(unittest.TestCase):
                 store.db.close()
             composer = Mock()
             session = uuid4()
-            commands = iter(["/keys", "/transcript", "/connection Fixture", "/scope machine", "/status", "Read diagnostics",
+            commands = iter(["/keys", "/transcript", "/connection Fixture", "/trust on", "/scope machine", "/status", "Read diagnostics",
                              "/transcript",
                              "/scope project", "Continue project work",
                              "/permissions allow-all", "/scope machine", f"/resume {session}",
@@ -1161,7 +1161,7 @@ class TerminalRunTests(unittest.TestCase):
             finally:
                 store.db.close()
             composer = Mock()
-            composer.prompt.side_effect = ["/connection Fixture", '/mcp use "Local Fixture"',
+            composer.prompt.side_effect = ["/connection Fixture", "/trust on", '/mcp use "Local Fixture"',
                                            '/mcp remove "Local Fixture"', '/mcp add "Local Fixture"',
                                            "Run greeting", "/exit"]
             output = io.StringIO()
@@ -2158,7 +2158,7 @@ class TerminalRunTests(unittest.TestCase):
             finally:
                 store.db.close()
             composer = Mock()
-            composer.prompt.side_effect = ["/connection Fixture", "/settings image set", "/settings image on",
+            composer.prompt.side_effect = ["/connection Fixture", "/trust on", "/settings image set", "/settings image on",
                                            "/vision", "/vision on", "/vision", "Generate and inspect a slide.",
                                            "/vision off", "Continue without image inspection.", "/exit"]
             generate = call("image_gen", {"prompt": "Blue slide", "path": "slide.png", "reference_paths": "[]",
@@ -2511,7 +2511,7 @@ class TerminalRunTests(unittest.TestCase):
                 store.db.close()
             argv = ["agentnik", "code", str(root), "--data-dir", str(data)]
             composer = Mock()
-            composer.prompt.side_effect = ["/connection Fixture", "/permissions allow-all",
+            composer.prompt.side_effect = ["/connection Fixture", "/trust on", "/permissions allow-all",
                                            "/settings git-author set", "Commit the note", "/exit"]
             proposal = call("git_commit", {"paths": '["note.txt"]', "message": "Save reviewed note"})
             output = io.StringIO()
@@ -2633,7 +2633,7 @@ class TerminalRunTests(unittest.TestCase):
                                         "/attachments", "/attachments remove 3", *pdf_commands,
                                         "/settings limits all unlimited",
                                         "/settngs", "//notes is an example path. Create a note.", "/context", "/context clear",
-                                        "/permissions allow-all", "Create another note",
+                                        "/trust on", "/permissions allow-all", "Create another note",
                                         "/scope machine", f'/attach "{brief}"', "/attachments",
                                         "/new", "/status", "/attachments", "/history", "/exit"]
             output = io.StringIO()
@@ -2797,7 +2797,7 @@ class TerminalRunTests(unittest.TestCase):
                 store.save_connection("Fixture", {"url": "https://fixture.invalid/v1",
                                                   "model": "fixture", "stream": False})
                 composer = Mock()
-                composer.prompt.side_effect = ["/connection Fixture", "/scope machine", "Create a file.",
+                composer.prompt.side_effect = ["/connection Fixture", "/trust on", "/scope machine", "Create a file.",
                                                "Continue only in the project.", "/exit"]
                 argv = ["agentnik", "code", str(root), "--data-dir", str(data)]
                 turns = [
@@ -2844,7 +2844,7 @@ class TerminalRunTests(unittest.TestCase):
                                                        "model": "fixture", "stream": False})
                     argv = ["agentnik", "code", str(root), "--data-dir", str(data)]
                     composer = Mock()
-                    composer.prompt.side_effect = ["/connection Fixture", "/scope machine",
+                    composer.prompt.side_effect = ["/connection Fixture", "/trust on", "/scope machine",
                                                    "Create the outside file", "/exit"]
                     proposal = call("machine_create_file", {"path": str(target), "content": "not approved"})
                     output = io.StringIO()

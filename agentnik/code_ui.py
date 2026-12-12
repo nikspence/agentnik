@@ -1333,6 +1333,8 @@ class CodeTab(QWidget):
             self.session['coding_file_scope']='machine' if run.machine_scope else 'project'
             if not run.trusted_project:
                 notice=self.tr('Project inspection started. File changes require review. Repository content goes to the selected model.')
+            elif run.mixed_research:
+                notice=self.tr('Code with web research started. File changes, execution, and outbound web requests require review. Repository content goes to the selected model.')
             self.session['coding_subagents']=[];self.refresh_subagents()
             history=self.session.setdefault('coding_skill_history',[])
             history.append({'run_id':run.run_id,'skills':[]});self.session['coding_skill_history']=history[-32:]
@@ -1602,7 +1604,7 @@ class CodeTab(QWidget):
             self.pending_fingerprint=event['fingerprint'];self.session['code_state']='awaiting_approval';proposal=event['proposal'];operation=proposal['operation']
             self._git_auth_pending=operation in ('git_fetch_connect','git_push_connect');self._git_auth_url=proposal.get('url','') if self._git_auth_pending else '';self.git_username.clear();self.git_token.clear();self.git_remember_token.setChecked(False);self.git_auth_row.setVisible(self._git_auth_pending)
             from .code_agent import MCP_APPROVAL_OPERATIONS
-            if operation in MCP_APPROVAL_OPERATIONS:
+            if operation in MCP_APPROVAL_OPERATIONS and getattr(self.job,'mixed_research',False) is not True:
                 self.approve_mcp_run.show();self.approve_mcp_run.setEnabled(True)
             self.advice_fingerprint=self.pending_fingerprint if operation=='run_shell' else None
             if operation=='run_shell':self.show_advice()

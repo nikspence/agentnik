@@ -480,8 +480,9 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
                     if field in proposal:
                         write(f"{field}: {terminal_text(proposal[field])}")
                 write("Type /steer MESSAGE to redirect the run, or /scope project|machine to stop and change scope for the next run.")
-                mcp_scope = proposal.get("operation") in MCP_APPROVAL_OPERATIONS
-                git_scope = proposal.get("operation") in LOCAL_GIT_APPROVAL_OPERATIONS
+                individual_review = getattr(run, "mixed_research", False) is True
+                mcp_scope = not individual_review and proposal.get("operation") in MCP_APPROVAL_OPERATIONS
+                git_scope = not individual_review and proposal.get("operation") in LOCAL_GIT_APPROVAL_OPERATIONS
                 approval_prompt = "Approve once? [y/N] "
                 if mcp_scope:
                     server = terminal_text(repr(proposal.get("server", "")))

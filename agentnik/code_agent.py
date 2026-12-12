@@ -254,6 +254,13 @@ class ProjectFiles:
             raise ValueError('Linked directories are unavailable')
         return info.st_dev,info.st_ino
 
+    def proposed_target(self, relative):
+        path=self.path(relative)
+        parent=self.directory_identity(path.parent)
+        try: target=path.lstat()
+        except FileNotFoundError: return str(path),parent,None
+        return str(path),parent,(target.st_dev,target.st_ino)
+
     def path(self,relative):
         if not isinstance(relative,str) or len(relative)>1024 or any(ord(ch)<32 or ord(ch)==127 for ch in relative):raise ValueError('Invalid project path')
         p=Path(relative)
@@ -576,6 +583,7 @@ class ProjectFiles:
 
     def _apply(self,proposal,check):
         path=self.path(proposal['path'])
+        original_target=self.proposed_target(proposal['path'])
         if proposal['base'] is None:
             if path.exists():raise ValueError('File appeared after review; edit not applied')
         else:
@@ -587,7 +595,9 @@ class ProjectFiles:
             with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.agentnik-edit-',delete=False) as file:
                 temporary=Path(file.name);file.write(proposal['content'].encode());file.flush();os.fsync(file.fileno())
             if mode is not None:os.chmod(temporary,mode)
-            self.path(proposal['path']);check()
+            check()
+            if self.proposed_target(proposal['path'])!=original_target:
+                raise ValueError('File or parent directory changed before commit')
             if proposal['base'] is not None and hashlib.sha256(path.read_bytes()).hexdigest()!=proposal['base']:raise ValueError('File changed before commit')
             if proposal['base'] is None:os.link(temporary,path)
             else:os.replace(temporary,path)
@@ -626,10 +636,24 @@ INSPECTION_TOOLS = frozenset((
     'update_plan', 'set_goal_status', 'report_track_progress', 'list_notes',
     'read_note', 'search_memory', 'read_memory', 'read_artifact', 'search_artifact',
     'list_project_skills', 'read_project_skill', 'list_skill_resources',
-    'read_skill_resource', 'get_test_report',
+    'read_skill_resource', 'get_test_report', 'view_image',
 ))
 REVIEWED_PROJECT_TOOLS = frozenset(('apply_patch', 'write_file', 'create_directory',
     'delete_file', 'rename_file', 'move_file', 'rename_directory', 'move_directory'))
+EXECUTION_CONFIG = frozenset(('agents.md', 'skill.md', 'makefile', 'gnumakefile',
+    'justfile', 'dockerfile', 'package.json', 'pyproject.toml', 'setup.py',
+    'setup.cfg', 'tox.ini', 'noxfile.py', 'build.gradle', 'settings.gradle',
+    'pom.xml', 'cargo.toml', 'build.rs', 'gemfile', 'rakefile', 'jenkinsfile',
+    '.gitmodules', '.gitattributes', '.pre-commit-config.yaml'))
+EXECUTION_DIRECTORIES = frozenset(('.github', '.gitlab', '.circleci', '.buildkite',
+    '.agents', '.husky', '.vscode', 'hooks'))
+
+
+def execution_sensitive_path(relative):
+    parts=tuple(part.casefold() for part in Path(relative).parts)
+    return bool(parts and (parts[-1] in EXECUTION_CONFIG or
+                           parts[-1].startswith(('dockerfile.', 'requirements', '.gitlab-ci')) or
+                           any(part in EXECUTION_DIRECTORIES for part in parts)))
 
 
 class CodingRun:
@@ -686,6 +710,7 @@ class CodingRun:
         self.machine_scope=False
         self.trusted_project=True
         self.review_web_egress=False
+        self.mixed_research=False
 
     @staticmethod
     def _empty_usage():
@@ -751,7 +776,8 @@ class CodingRun:
         """Set a client's initial review, scope and display policies before starting."""
         self.trusted_project = trusted_project
         self.review_web_egress = review_web_egress
-        self.review_project_edits = review_project_edits or not trusted_project
+        self.mixed_research = review_web_egress and self.web_enabled
+        self.review_project_edits = review_project_edits or not trusted_project or self.mixed_research
         self.review_machine_edits = review_machine_edits
         self.stream_activity = stream_activity
         self.show_thinking = show_thinking
@@ -764,7 +790,7 @@ class CodingRun:
     def set_shell_without_approval(self,enabled):
         if type(enabled) is not bool:raise ValueError('Invalid shell approval setting')
         with self.lock:
-            self.shell_without_approval=enabled and self.trusted_project
+            self.shell_without_approval=enabled and self.trusted_project and not self.mixed_research
             if self.pending and self.pending[1].get('operation')=='run_shell':self.decision.set()
 
     def cancel_subagent(self,ident):
@@ -790,10 +816,10 @@ class CodingRun:
                 self._git_credentials=git_credentials
             if scope=='mcp_server_run':
                 proposal=self.pending[1]
-                if not approved or proposal.get('operation') not in MCP_APPROVAL_OPERATIONS or proposal.get('server') not in {bridge.server['name'] for bridge in self.mcp_bridges}:return False
+                if self.mixed_research or not approved or proposal.get('operation') not in MCP_APPROVAL_OPERATIONS or proposal.get('server') not in {bridge.server['name'] for bridge in self.mcp_bridges}:return False
                 self.mcp_run_allowed.add(proposal['server'])
             if scope=='local_git_run':
-                if not approved or self.pending[1].get('operation') not in LOCAL_GIT_APPROVAL_OPERATIONS:return False
+                if self.mixed_research or not approved or self.pending[1].get('operation') not in LOCAL_GIT_APPROVAL_OPERATIONS:return False
                 self.local_git_run_allowed=True
             self.answer=approved;self.decision.set();return True
 
@@ -951,7 +977,7 @@ class CodingRun:
             if len(self.mcp_bridges)>1:
                 available_tools=[CodeTool(tool.name,tool.description+' Choose an exact selected server name.',('server',)+tool.fields) if isinstance(tool,CodeTool) and tool.name.startswith('mcp_') else tool for tool in available_tools]
             web_registry=None
-            if self.web_enabled and self.trusted_project:
+            if self.web_enabled and (self.trusted_project or self.review_web_egress):
                 fetcher=PublicWeb(include_links=True)
                 service=OrderedSearch(self.web_backends) if self.search_provider in ('ollama','managed') else GoogleWeb() if self.search_provider=='google' else None
                 page_reader=PageFetcher(self.web_backends,direct=fetcher,allow_external=self.search_provider!='none',allow_filtered_fallback=False)
@@ -1053,8 +1079,9 @@ class CodingRun:
             runtime.charge('context_bytes',sum(len(doc['text'].encode('utf-8')) for doc in self.documents),runtime.limits.context_bytes)
             messages.append({'role':'user','text':prompt,'images':self.images,'documents':self.documents})
             if not self.trusted_project:
+                reviewed_web_tools={'web_search','web_fetch'} if self.review_web_egress else set()
                 available_tools = [tool for tool in available_tools
-                                   if tool.name in INSPECTION_TOOLS | REVIEWED_PROJECT_TOOLS]
+                                   if tool.name in INSPECTION_TOOLS | REVIEWED_PROJECT_TOOLS | reviewed_web_tools]
             body=core.chat_body(c,messages)
             history=body['input' if protocol=='responses' else 'messages']
             initial_task=history[-1]
@@ -1132,20 +1159,36 @@ class CodingRun:
                             if isinstance(path,str):discover_target(path)
             def review(*review_args):
                 proposal,emit,runtime,kind=review_args
-                project_arguments={} if proposal.get('operation') in ('machine_patch_file','machine_create_file','machine_create_directory') else args
+                operation=proposal.get('operation')
+                project_arguments={} if operation in ('machine_patch_file','machine_create_file','machine_create_directory') else args
                 check_skill_versions();discover_arguments(project_arguments)
                 if scrub(guidance.render(),secrets)!=seen_guidance:
                     sync_guidance()
                     raise GuidanceError('Repository guidance changed before approval. Review the updated instructions and propose the operation again.')
-                allowed=self.review_shell(proposal,emit,runtime) if kind=='operation_proposal' and proposal.get('operation')=='run_shell' else self.review(*review_args)
+                target_paths=[proposal[key] for key in ('path','destination') if key in proposal
+                              and (kind=='edit_proposal' or operation in REVIEWED_PROJECT_TOOLS)]
+                targets=[files.proposed_target(path) for path in target_paths]
+                if targets:
+                    proposal={**proposal,'canonical_targets':targets}
+                allowed=self.review_shell(proposal,emit,runtime) if kind=='operation_proposal' and operation=='run_shell' else self.review(proposal,emit,runtime,kind)
                 with self.lock:
                     if self.steering:allowed=False
                 if allowed:
+                    if [files.proposed_target(path) for path in target_paths]!=targets:
+                        raise ProjectToolError('Project target changed during approval. Inspect the path and propose the operation again.')
                     check_skill_versions();discover_arguments(project_arguments)
                     if scrub(guidance.render(),secrets)!=seen_guidance:
                         sync_guidance()
                         raise GuidanceError('Repository guidance changed during approval. Review the updated instructions and propose the operation again.')
                 return allowed
+
+            def project_review_required(proposal):
+                if self.review_project_edits:
+                    return True
+                if not self.review_web_egress:
+                    return False
+                return (proposal.get('operation')=='delete_file' or 'destination' in proposal or
+                        any(execution_sensitive_path(proposal[key]) for key in ('path','destination') if key in proposal))
             def check_project_mutation(*, machine=False):
                 runtime.check();check_skill_versions();discover_arguments({} if machine else args)
                 with self.lock:
@@ -2060,7 +2103,7 @@ class CodingRun:
                         elif call.name=='read_file_range':result=project.read_range(args['path'],args['start_line'],args['end_line'])
                         elif call.name=='apply_patch':
                             proposal=project.patch(args['path'],args['old_text'],args['new_text'])
-                            if self.review_project_edits and not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'edit_proposal'):
+                            if project_review_required(proposal) and not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'edit_proposal'):
                                 raise ProjectToolError('File patch declined by the user')
                             event('output',text='Applying project patch: '+args['path']);check_project_mutation()
                             result=project.apply_patch(proposal,check_project_mutation);applied_event('patch',args['path'],proposal['diff'])
@@ -2153,7 +2196,7 @@ class CodingRun:
                         elif call.name=='search_project':result=files.search_project(args['path'],args['query'],runtime.check)
                         elif call.name in ('delete_file','create_directory'):
                             proposal=files.delete_proposal(args['path']) if call.name=='delete_file' else files.directory_proposal(args['path'])
-                            if self.review_project_edits and not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
+                            if project_review_required(proposal) and not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
                                 raise ProjectToolError('File operation declined by the user')
                             event('output',text='Applying project '+call.name+': '+args['path']);check_project_mutation()
                             files.apply_operation(proposal,check_project_mutation);applied_event(call.name,args['path'],proposal['diff'])
@@ -2165,7 +2208,7 @@ class CodingRun:
                                 destination=(Path(args['path']).parent/name).as_posix()
                             else:destination=args['destination']
                             proposal=files.move_proposal(args['path'],destination)
-                            if self.review_project_edits and not review(dict(proposal,cwd=str(files.root)),lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
+                            if project_review_required(proposal) and not review(dict(proposal,cwd=str(files.root)),lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
                                 raise ProjectToolError('File move declined by the user')
                             event('output',text='Moving project file: '+args['path']+' -> '+destination);check_project_mutation()
                             files.apply_move(proposal,check_project_mutation);applied_event('file move',args['path']+' -> '+destination)
@@ -2181,7 +2224,7 @@ class CodingRun:
                             for guide in proposal['snapshot']['guides']:guidance.discover(guide)
                             if scrub(guidance.render(),secrets)!=seen_guidance:
                                 sync_guidance();raise GuidanceError('New directory guidance was loaded. Review the scoped instructions and reconsider the move before reissuing it.')
-                            if self.review_project_edits and not review(dict(proposal,operation='move_directory',cwd=str(files.root),entries=proposal['snapshot']['entries']),lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
+                            if project_review_required(proposal) and not review(dict(proposal,operation='move_directory',cwd=str(files.root),entries=proposal['snapshot']['entries']),lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal'):
                                 raise ProjectToolError('Directory move declined by the user')
                             event('output',text='Moving project directory: '+args['path']+' -> '+destination);check_project_mutation()
                             files.apply_directory_move(proposal,check_project_mutation);project.views.clear()
@@ -2217,7 +2260,7 @@ class CodingRun:
                             else:result={'approved':False,'operation':'run_shell'}
                         else:
                             proposal=files.proposal(args['path'],args['content'])
-                            if self.review_project_edits and not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'edit_proposal'):
+                            if project_review_required(proposal) and not review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'edit_proposal'):
                                 raise ProjectToolError('File edit declined by the user')
                             event('output',text='Applying project edit: '+args['path']);check_project_mutation()
                             files.apply(proposal,check_project_mutation);applied_event('edit',args['path'],proposal['diff'])

@@ -960,7 +960,8 @@ class SessionTab(QWidget):
                 self.pending = user
             else:
                 form = copy.deepcopy(self.form_value()); body = core.decision_body(c,form); self.pending = form
-            mcp_ref=self.mcp_choice.currentData() if mode=='chat' and self.window.mcp_access.isChecked() else None
+            web_requested=mode=='chat' and self.web_access.isChecked()
+            mcp_ref=self.mcp_choice.currentData() if mode=='chat' and not web_requested and self.window.mcp_access.isChecked() else None
             self.research_running = mode=='chat'
             key = ''; backend_specs=[]; research_config={}; selected_policy=None; access_policy='public_fetch';research_limits=None
             if self.research_running:
@@ -981,7 +982,7 @@ class SessionTab(QWidget):
                 backend_specs=self.store.web_backend_specs()
                 key=next((b['key'] for b in backend_specs if b.get('key')),'')
             image_tool=None
-            if self.research_running:
+            if self.research_running and not web_requested:
                 image_config=self.window.image_tool_config()
                 if image_config:
                     from .chat_image import ChatImageTool

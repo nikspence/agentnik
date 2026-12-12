@@ -37,6 +37,7 @@ class CodingWorkspace(unittest.TestCase):
                 store.save(session);window.open_session(session);tab=window.tabs.currentWidget();window.show()
                 self.assertEqual(tab.file_scope.currentData(),'project')
                 tab.roles['heavy'][0].setCurrentIndex(tab.roles['heavy'][0].findData('Main'))
+                tab.trust_project.setChecked(True)
                 tab.file_scope.setCurrentIndex(tab.file_scope.findData('machine'));tab.shell_auto.setChecked(True)
                 tab.composer.setPlainText('Update the external fixtures')
                 calls=[call('machine_read_file',{'path':str(external)},'read'),
@@ -876,6 +877,7 @@ class CodingWorkspace(unittest.TestCase):
             root=Path(directory);project=root/'project';project.mkdir();store=Store(root/'data');window=Window(store)
             try:
                 ident=window.repositories.put(project);session=window.repositories.session(ident);store.save(session);window.open_session(session);tab=window.tabs.currentWidget()
+                tab.trust_project.setChecked(True)
                 self.assertFalse(tab.shell_auto.isChecked());run=CodingRun(dict(C,stream=False),str(project),'task')
                 replies=[Wire(chat(calls=[call('run_shell',{'path':'.','command':'echo hello'})],finish='tool_calls'),False),Wire(chat('Done'),False)]
                 with patch.object(core,'open_request',side_effect=replies),patch('agentnik.shell.execute',return_value={'exit_code':0,'output':'ok','truncated':False}) as execute:
@@ -1236,6 +1238,7 @@ class CodingWorkspace(unittest.TestCase):
             try:
                 ident=window.repositories.put(project);session=window.repositories.session(ident);store.save(session);window.open_session(session);tab=window.tabs.currentWidget()
                 tab.roles['heavy'][0].setCurrentIndex(tab.roles['heavy'][0].findData('Heavy'))
+                tab.trust_project.setChecked(True)
                 store.config['settings']['decision_advice_enabled']=True;store.config['settings']['decision_model']={'connection':'Decision','model':'safety'};tab.composer.setPlainText('Run a command')
                 replies=[Wire(chat(calls=[call('run_shell',{'path':'.','command':'echo hello'})],finish='tool_calls'),False),Wire(chat('Done'),False)]
                 def advice(connection,proposal,cancel):
@@ -1505,7 +1508,9 @@ class CodingWorkspace(unittest.TestCase):
                 tab.composer.setPlainText('Create a test file')
                 replies=[Wire(chat(calls=[call('write_file',{'path':'test.txt','content':'approved content'})],finish='tool_calls'),False),Wire(chat('Created test.txt'),False)]
                 with patch.object(core,'open_request',side_effect=replies) as endpoint,patch('subprocess.Popen') as process:
-                    tab.start_coding();settle(lambda:tab.job is None)
+                    tab.start_coding();settle(lambda:bool(tab.pending_fingerprint))
+                    self.assertFalse((project/'test.txt').exists())
+                    tab.decide(True);settle(lambda:tab.job is None)
                     self.assertTrue(tab.approval_panel.isHidden());self.assertIn('Applied project edit',tab.activity.toPlainText())
                     self.assertEqual((project/'test.txt').read_text(),'approved content');self.assertEqual(endpoint.call_count,2);process.assert_not_called()
                 saved=next(s for s in store.list_sessions() if s['id']==session['id'])
