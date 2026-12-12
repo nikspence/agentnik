@@ -723,20 +723,24 @@ def terminal_session(options, root, lease, images):
                   f" · Scope: {'machine' if machine_scope else 'project'}")
         elif command == "/trust" or command.startswith("/trust "):
             mode = command.partition(" ")[2].strip()
-            if mode == "on":
+            if mode in ("on", "off"):
                 from .code_agent import ProjectFiles
+                from .storage import Store
                 try:
-                    trusted_root_identity = ProjectFiles(root).root_identity
-                except (OSError, ValueError):
-                    trusted_root_identity = None
+                    identity = ProjectFiles(root).root_identity if mode == "on" else None
+                    if lease.session_id == session_id:
+                        store = Store.open_history(options.data_dir, writable=True)
+                        try:
+                            store.set_code_trust(session_id, root, identity)
+                        finally:
+                            store.db.close()
+                except (OSError, ValueError, sqlite3.Error):
+                    print("Could not save the project trust setting. Check that the project and session storage are available.")
+                    continue
+                trusted_root_identity = identity
+                if identity is None:
                     machine_scope = False
                     require_approval = True
-                    print("Project folder is unavailable. Reopen the project before granting trust.")
-                    continue
-            elif mode == "off":
-                trusted_root_identity = None
-                machine_scope = False
-                require_approval = True
             elif mode:
                 print("Use /trust on or /trust off.")
                 continue
@@ -941,6 +945,7 @@ def terminal_session(options, root, lease, images):
                 page = int(argument or 1)
                 offset = page - 1 if detail else (page - 1) * 20
             try:
+                saved_trust = None
                 read_only = listing or current_only
                 if not (options.data_dir / "history.sqlite3").exists():
                     sessions, records, snapshot = {}, [], None
@@ -956,6 +961,14 @@ def terminal_session(options, root, lease, images):
                             records = history.list(session_id)
                         else:
                             ident, snapshot = history.prepare_resume(argument, lease)
+                            if snapshot is not None:
+                                from .code_agent import ProjectFiles
+                                try:
+                                    project = ProjectFiles(root)
+                                    if store.code_trusted(ident, project.root, project.root_identity):
+                                        saved_trust = project.root_identity
+                                except (OSError, ValueError, sqlite3.Error):
+                                    pass
                     finally:
                         store.db.close()
             except (OSError, ValueError, sqlite3.Error) as exc:
@@ -1025,6 +1038,7 @@ def terminal_session(options, root, lease, images):
                 continue
             session_id = ident
             reset_session_state()
+            trusted_root_identity = saved_trust
             if composer:
                 for text in snapshot.prompt_history:
                     prompt = terminal_text(text)
@@ -1222,6 +1236,8 @@ def terminal_session(options, root, lease, images):
                 try:
                     lease.select(session_id)
                     history = CodeHistory(store, root)
+                    if trusted_root_identity is not None and not store.code_trusted(session_id, root, trusted_root_identity):
+                        store.set_code_trust(session_id, root, trusted_root_identity)
                     record, task = history.start(
                         connection_name, connection, resume["task"] if resume else command, session_id, goal=goal,
                         skill_pins=skill_pins, machine_scope=machine_scope, mcp_selection=mcp_selection,

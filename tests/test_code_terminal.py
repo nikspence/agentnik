@@ -3386,6 +3386,35 @@ class TerminalRunTests(unittest.TestCase):
             for text in ("No saved sessions", "No saved history", "No saved plan", "No saved goal"):
                 self.assertIn(text, output.getvalue())
 
+    def test_terminal_restores_and_revokes_project_trust(self):
+        from unittest.mock import Mock
+        from uuid import uuid4
+        from agentnik import cli
+        from agentnik.code_history import CodeHistory
+        from agentnik.storage import Store
+
+        with TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            data=root/'data'
+            session=str(uuid4())
+            store=Store(data)
+            try:
+                record,task=CodeHistory(store,root).start('Fixture',{'model':'fixture'},'Inspect',session)
+                CodeHistory(store,root).finish(record,task,{'status':'completed','text':'Done'})
+            finally:
+                store.db.close()
+            for commands,expected in ((['/trust on','/exit'],'Project trusted.'),
+                                      (['/trust','/trust off','/exit'],'Project trusted.'),
+                                      (['/trust','/exit'],'Project inspection mode.')):
+                composer=Mock()
+                composer.prompt.side_effect=commands
+                with patch('sys.argv',['agentnik','code',str(root),'--data-dir',str(data),'--resume',session]), \
+                        patch('sys.stdin.isatty',return_value=True), \
+                        patch('agentnik.code_composer.create_composer',return_value=composer), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(cli.main(),0)
+                self.assertIn(expected,output.getvalue())
+
     def test_session_listing_can_reach_older_pages_without_opening_sessions(self):
         from unittest.mock import Mock
         from agentnik import cli

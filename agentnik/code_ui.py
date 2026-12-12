@@ -318,7 +318,14 @@ class CodeTab(QWidget):
         self.shell_auto=QCheckBox(self.tr('Run shell commands without approval'));self.shell_auto.setToolTip(self.tr('Shell and test commands run with your account permissions, including network access and files outside the project. This setting can be changed during a run.'));preferences.addWidget(self.shell_auto);self.shell_auto.toggled.connect(self.change_shell_approval)
         self.trust_project=QCheckBox(self.tr('Trust project'))
         self.trusted_root_identity=None
-        self.trust_project.setToolTip(self.tr('Enable execution and configured external tools for this pane. Shell and tests use your account permissions. Applies to the next run.'))
+        try:
+            project=ProjectFiles(session['path_snapshot'])
+            if self.store.code_trusted(session['id'],project.root,project.root_identity):
+                self.trusted_root_identity=project.root_identity
+        except (OSError,ValueError,sqlite3.Error):
+            pass
+        self.trust_project.setChecked(self.trusted_root_identity is not None)
+        self.trust_project.setToolTip(self.tr('Enable execution and configured external tools for this session. Shell and tests use your account permissions. Applies to the next run.'))
         self.trust_project.toggled.connect(self.change_project_trust)
         preferences.addWidget(self.trust_project)
         self.vision_enabled=QCheckBox(self.tr('Image inspection'));self.vision_enabled.setToolTip(self.tr('Enable for a vision-capable Code model. Project images requested by the model are sent to the selected connection.'));self.vision_enabled.setChecked(session.get('coding_vision_enabled',self.store.config['settings'].get('desktop_code_vision_enabled') is True));self.vision_enabled.toggled.connect(self.save_vision_enabled);preferences.addWidget(self.vision_enabled)
@@ -538,12 +545,18 @@ class CodeTab(QWidget):
             self.record('output',self.tr('Shell commands without approval: {state}').format(state=self.tr('on') if self.job.shell_without_approval else self.tr('off')))
 
     def change_project_trust(self,enabled):
-        self.trusted_root_identity=None
-        if enabled:
-            try:self.trusted_root_identity=ProjectFiles(self.session['path_snapshot']).root_identity
-            except (OSError,ValueError):
-                self.trust_project.setChecked(False)
-                self.record('output',self.tr('Project folder is unavailable. Reopen the project before granting trust.'))
+        previous=self.trusted_root_identity
+        try:
+            root=self.session['path_snapshot']
+            project=ProjectFiles(root) if enabled else None
+            identity=project.root_identity if project else None
+            self.store.set_code_trust(self.session['id'],project.root if project else root,identity)
+            self.trusted_root_identity=identity
+        except (OSError,ValueError,sqlite3.Error):
+            self.trust_project.blockSignals(True)
+            self.trust_project.setChecked(previous is not None)
+            self.trust_project.blockSignals(False)
+            self.record('output',self.tr('Could not save the project trust setting. Check that the project and session storage are available.'))
 
     def refresh_draft_search_secrets(self):
         environment=[os.environ.get(variable,'') for _,variable,_ in SEARCH_PROVIDERS.values() if variable]

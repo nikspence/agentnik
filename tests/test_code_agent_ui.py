@@ -14,6 +14,28 @@ from test_compat_tools import chat
 from test_code_agent import C,call
 
 class CodingWorkspace(unittest.TestCase):
+    def test_project_trust_survives_reopen_and_stays_with_the_session(self):
+        from PySide6.QtWidgets import QApplication
+        from agentnik.ui import Window
+        app=QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
+            root=Path(directory);project=root/'project';project.mkdir()
+            store=Store(root/'data');window=Window(store)
+            try:
+                ident=window.repositories.put(project)
+                first=window.repositories.session(ident);second=window.repositories.session(ident)
+                store.save(first);store.save(second)
+                window.open_session(first);tab=window.tabs.currentWidget()
+                tab.trust_project.setChecked(True)
+                window.close_tab(window.tabs.indexOf(tab))
+                window.open_session(second);self.assertFalse(window.tabs.currentWidget().trust_project.isChecked())
+                window.open_session(first);tab=window.tabs.currentWidget()
+                self.assertTrue(tab.trust_project.isChecked())
+                tab.trust_project.setChecked(False)
+                window.close_tab(window.tabs.indexOf(tab))
+                window.open_session(first);self.assertFalse(window.tabs.currentWidget().trust_project.isChecked())
+            finally:window.close();app.processEvents();store.db.close()
+
     def test_desktop_machine_scope_reviews_external_changes_and_does_not_carry_context_across_scopes(self):
         os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
         from PySide6.QtWidgets import QApplication

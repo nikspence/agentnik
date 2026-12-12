@@ -232,6 +232,22 @@ class Store:
             self.db.execute('INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)', (data['id'], time.time(), json.dumps(data)))
         self.db.commit()
 
+    def code_trusted(self, session_id, root, identity):
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='code_project_trust'").fetchone():
+            return False
+        signature = json.dumps([str(root), *identity])
+        row = self.db.execute('SELECT signature FROM code_project_trust WHERE session_id=?', (session_id,)).fetchone()
+        return row == (signature,)
+
+    def set_code_trust(self, session_id, root, identity):
+        with self.db:
+            self.db.execute('CREATE TABLE IF NOT EXISTS code_project_trust (session_id TEXT PRIMARY KEY, signature TEXT NOT NULL)')
+            if identity is None:
+                self.db.execute('DELETE FROM code_project_trust WHERE session_id=?', (session_id,))
+            else:
+                signature = json.dumps([str(root), *identity])
+                self.db.execute('INSERT OR REPLACE INTO code_project_trust VALUES (?, ?)', (session_id, signature))
+
     def list_sessions(self, *, mode=None, terminal_session=None):
         return list(self.iter_sessions(mode=mode, terminal_session=terminal_session))
 
