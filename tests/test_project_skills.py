@@ -108,7 +108,8 @@ class ProjectSkills(unittest.TestCase):
             bodies=[];events=[]
             def send(c,url,body,timeout):bodies.append(copy.deepcopy(body));return Wire(chat('Done'),False)
             with patch.object(core,'open_request',side_effect=send):CodingRun({'url':'https://example.org/v1','model':'test','protocol':'chat','stream':False},root,'Review',skills=['review']).run(events.append)
-            self.assertIn('Check the tests.',bodies[0]['messages'][0]['content'])
+            self.assertNotIn('Check the tests.',bodies[0]['messages'][0]['content'])
+            self.assertTrue(any(m['role']=='user' and 'Check the tests.' in m['content'] for m in bodies[0]['messages']))
             self.assertEqual(events[-1]['status'],'completed')
             self.assertTrue(any('Selected skill: review' in e.get('text','') for e in events))
 

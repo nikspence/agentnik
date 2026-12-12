@@ -28,6 +28,7 @@ from .tools import chat_limits
 from .storage import Store
 from .repositories import RepositoryRegistry
 from .code_ui import RepositoryPicker, CodeTab
+from .rich_text import InertMarkdownDocument
 from . import localization
 from .selection_scroll import SelectionScroll
 
@@ -115,6 +116,7 @@ class MessageText(QTextBrowser):
     """A selectable rich-text document sized to its full wrapped content."""
     def __init__(self, text='', markdown=False):
         super().__init__()
+        self.setDocument(InertMarkdownDocument(self))
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -127,9 +129,6 @@ class MessageText(QTextBrowser):
         self._fit_timer = QTimer(self); self._fit_timer.setSingleShot(True); self._fit_timer.timeout.connect(self.fit_content)
         self.document().documentLayout().documentSizeChanged.connect(self.schedule_fit)
         self.set_content(text,markdown)
-    def loadResource(self, resource_type, url):
-        return None
-
     def set_content(self,text,markdown=False):
         if markdown:
             flags=QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML
@@ -763,7 +762,14 @@ class SessionTab(QWidget):
             label=QLabel(detail);label.setWordWrap(True);layout.addWidget(label)
             preview=QPlainTextEdit();preview.setReadOnly(True);preview.setPlainText(json.dumps({'model':self.research_connection.get('model',''),'model_endpoint':self.research_connection.get('url',''),'request':request['proposal']},ensure_ascii=True,indent=2));layout.addWidget(preview)
             buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
-            request['approved']=dialog.exec()==QDialog.DialogCode.Accepted and not request['cancelled'].is_set() and bool(self.job) and not self.job.cancel.is_set()
+            owner=self.job
+            def active():
+                return not self._closed and not request['cancelled'].is_set() and self.job is owner and not owner.cancel.is_set()
+            expiry=QTimer(dialog)
+            expiry.timeout.connect(lambda:dialog.reject() if not active() else None)
+            expiry.start(100)
+            request['approved']=dialog.exec()==QDialog.DialogCode.Accepted and active()
+            expiry.stop()
         finally:request['done'].set()
 
     def approve_web_request(self,proposal,runtime):

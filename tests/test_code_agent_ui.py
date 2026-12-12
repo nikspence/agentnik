@@ -721,6 +721,7 @@ class CodingWorkspace(unittest.TestCase):
             root=Path(directory);project=root/'project';project.mkdir();store=Store(root/'data');window=Window(store)
             try:
                 ident=window.repositories.put(project);session=window.repositories.session(ident);store.save(session);window.open_session(session);tab=window.tabs.currentWidget()
+                tab.trust_project.setChecked(True)
                 run=CodingRun(dict(C,stream=False,api_key='secret-key'),str(project),'task');bodies=[]
                 replies=[Wire(chat(calls=[call('run_shell',{'path':'.','command':'echo hello'})],finish='tool_calls'),False),Wire(chat('Adjusted'),False)]
                 def send(connection,url,body,timeout):bodies.append(json.loads(json.dumps(body)));return replies.pop(0)

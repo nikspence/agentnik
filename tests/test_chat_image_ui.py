@@ -4,13 +4,30 @@ import tempfile
 import unittest
 from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication,QToolButton
-from PySide6.QtGui import QColor,QImage
-from agentnik.ui import MessageBubble,ImagePreview
+from PySide6.QtGui import QColor,QImage,QTextDocument
+from agentnik.code_ui import CodeActivity
+from agentnik.ui import MessageBubble,ImagePreview,MessageText
 
 class ChatImageControls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
+
+    def test_model_markdown_cannot_load_a_local_image(self):
+        with tempfile.TemporaryDirectory() as root:
+            source=Path(root,'fixture.png')
+            image=QImage(3,3,QImage.Format.Format_ARGB32)
+            image.fill(QColor('blue'))
+            self.assertTrue(image.save(str(source)))
+            url=QUrl.fromLocalFile(str(source))
+            markdown=f'![fixture]({url.toString()})'
+            activity=CodeActivity()
+            activity.append_entry(markdown,markdown=True)
+            for viewer in (MessageText(markdown,markdown=True),activity):
+                resource=viewer.document().resource(QTextDocument.ResourceType.ImageResource,url)
+                self.assertEqual((resource.width(),resource.height()),(1,1))
+                viewer.close()
 
     def test_live_images_can_be_previewed_and_saved_without_transcoding(self):
         with tempfile.TemporaryDirectory() as root:

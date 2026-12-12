@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QScrollArea,QApplication,QWidget,QDialog,QVBoxLayo
 from .repositories import RepositoryRegistry
 from .coding import plain
 from .code_agent import CodingRun,ProjectFiles
+from .rich_text import InertMarkdownDocument
 from .research import scrub
 from . import decision_advice
 from .decision_advice import parse_advice
@@ -32,6 +33,7 @@ class CodeActivity(QTextBrowser):
     """Selectable activity with Markdown only for model-authored responses."""
     def __init__(self):
         super().__init__()
+        self.setDocument(InertMarkdownDocument(self))
         self.setReadOnly(True);self.setOpenLinks(False);self.setOpenExternalLinks(False)
         self.anchorClicked.connect(lambda url:QDesktopServices.openUrl(url) if url.scheme() in ('http','https') else None)
         self.document().setDefaultStyleSheet('pre { white-space: pre-wrap; }')
