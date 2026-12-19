@@ -11,6 +11,7 @@ from uuid import UUID
 from .code_worker import STEERING_OUTCOMES
 from .repositories import RepositoryRegistry
 from .research import scrub
+from .coding import context_text
 from .sessions import append_code_activity, coding_model_binding, mark_code_interrupted
 from .storage import Store
 
@@ -355,12 +356,11 @@ class CodeHistory:
             project = registry.put(self.root)
         record = registry.session(project)
         key = connection.get("api_key")
-        objective = scrub(task, [key, *extra_secrets])[:16000]
-        task = objective[:2048]
+        task = context_text(scrub(task, [key, *extra_secrets]))
         record.update(code_state="running", coding_last_run_goal=goal,
                       coding_models={"model": {"connection": name, "model": connection["model"]}})
         if goal:
-            record["coding_goal"] = {"objective": objective, "status": "active", "detail": ""}
+            record["coding_goal"] = {"objective": task[:16000], "status": "active", "detail": ""}
         route = coding_route_digest(connection)
         if route is not None:
             record["coding_run_route"] = route
@@ -374,7 +374,7 @@ class CodeHistory:
             record["coding_terminal_session"] = session_id
             if machine_scope:
                 record["coding_file_scope"] = "machine"
-        append_code_activity(record, "prompt", task)
+        append_code_activity(record, "prompt", task[:2048])
         self.store.save(record)
         return record, task
 
@@ -382,7 +382,7 @@ class CodeHistory:
         state = "limited" if result.get("limited") else result.get("status")
         if state not in ("completed", "failed", "blocked", "limited", "cancelled"):
             state = "interrupted"
-        answer = result.get("text", "")[:2048]
+        answer = context_text(result.get("text", ""))
         record["code_state"] = state
         if record.get("coding_last_run_goal"):
             detail = "\n".join(dict.fromkeys(text for text in (answer, result.get("last_goal_detail", "")) if text))
@@ -393,7 +393,7 @@ class CodeHistory:
         if state != "completed" and isinstance(partial, str) and partial:
             append_code_activity(record, "output", "[Incomplete model response]\n" + partial[:2000])
         if answer:
-            append_code_activity(record, "finished", answer)
+            append_code_activity(record, "finished", answer[:2048])
         if save_context and state == "completed" and result.get("response_shown") and answer:
             record["coding_context"] = {"task": task, "answer": answer}
         self.store.save(record)

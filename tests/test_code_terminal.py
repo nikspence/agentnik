@@ -3653,9 +3653,10 @@ class TerminalRunTests(unittest.TestCase):
             history = CodeHistory(store, root)
             connection = {"model": "model", "api_key": "synthetic-secret"}
             first, second = str(uuid4()), str(uuid4())
-            record, task = history.start("example", connection, "Find synthetic-secret", first)
+            suffix = " more" * 1000
+            record, task = history.start("example", connection, "Find synthetic-secret" + suffix, first)
             self.assertNotIn("coding_context", history.list()[0])
-            history.finish(record, task, {"status": "completed", "response_shown": True, "text": "Done"})
+            history.finish(record, task, {"status": "completed", "response_shown": True, "text": "Done" + suffix})
             goal, task = history.start("example", connection, "Different task", second, goal=True)
             history.finish(goal, task, {"status": "failed", "limited": True,
                                         "last_goal_detail": "Project state changed before limit.",
@@ -3665,7 +3666,7 @@ class TerminalRunTests(unittest.TestCase):
             try:
                 history = CodeHistory(store, root)
                 restored = history.list(first)[0]
-                self.assertEqual(restored["coding_context"], {"task": "Find [redacted]", "answer": "Done"})
+                self.assertEqual(restored["coding_context"], {"task": "Find [redacted]" + suffix, "answer": "Done" + suffix})
                 self.assertEqual(set(history.sessions()), {first, second})
                 self.assertNotIn("coding_context", history.list(second)[0])
                 self.assertEqual(history.list(second)[0]["coding_goal"]["status"], "limited")

@@ -13,7 +13,7 @@ from agentnik import core
 from agentnik.storage import Store
 from agentnik.context_compaction import coding_snapshot,coding_effective_context
 
-CONNECTION={'url':'https://example.test/v1','model':'model','protocol':'chat','stream':False}
+CONNECTION={'url':'https://example.test/v1','model':'model','protocol':'chat','stream':False,'context_limit':1280}
 
 class CodingCompactionTests(unittest.TestCase):
     @classmethod
@@ -68,6 +68,14 @@ class CodingCompactionTests(unittest.TestCase):
                 self.assertFalse(window.tabs.currentWidget().vision_enabled.isChecked())
             finally:
                 window.close();self.app.processEvents();store.db.close()
+
+    def test_compaction_scales_with_model_and_run_budget(self):
+        from agentnik.context_compaction import should_compact_coding
+        context={'task':'Review','answer':'x'*600_000}
+        self.assertTrue(should_compact_coding(context,256_000,16_000_000))
+        self.assertFalse(should_compact_coding(context,1_000_000,16_000_000))
+        self.assertFalse(should_compact_coding(context,None,16_000_000))
+        self.assertTrue(should_compact_coding(context,None,700_000))
 
     def test_summary_is_bound_to_original(self):
         context={'task':'Original task','answer':'Original answer'};saved=copy.deepcopy(context);snap=coding_snapshot(context,'Summary')

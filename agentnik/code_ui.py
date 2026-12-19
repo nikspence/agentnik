@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt,Signal,QObject,QUrl,QPoint,QTimer
 from PySide6.QtGui import QDesktopServices,QTextCursor,QTextDocument,QTextDocumentFragment,QTextCharFormat
 from PySide6.QtWidgets import QScrollArea,QApplication,QWidget,QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QLineEdit,QListWidget,QListWidgetItem,QPushButton,QDialogButtonBox,QFileDialog,QInputDialog,QMessageBox,QPlainTextEdit,QTextBrowser,QComboBox,QCheckBox,QSpinBox,QTabWidget
 from .repositories import RepositoryRegistry
-from .coding import plain
+from .coding import context_text, plain
 from .code_agent import CodingRun,ProjectFiles
 from .rich_text import InertMarkdownDocument
 from .research import scrub
@@ -292,7 +292,7 @@ class CodeTab(QWidget):
         self.history_up.clicked.connect(lambda:self.navigate_prompt_history(-1));self.history_down.clicked.connect(lambda:self.navigate_prompt_history(1));self.composer.history_requested.connect(self.navigate_prompt_history)
         self.update_prompt_history_buttons()
         context=session.get('coding_context')
-        self.use_context=QCheckBox(self.tr('Send previous context'));self.use_context.setToolTip(self.tr('Send the previous task and answer with the next run, up to 2,048 characters each.'));self.use_context.setEnabled(bool(context))
+        self.use_context=QCheckBox(self.tr('Send previous context'));self.use_context.setChecked(True);self.use_context.setToolTip(self.tr('Send the previous task and answer with the next run.'));self.use_context.setEnabled(bool(context))
         self.coding_context_button=QPushButton(self.tr('Coding context…'));self.coding_context_button.clicked.connect(self.edit_coding_context)
         self.coding_auto_compact=QCheckBox(self.tr('Auto compact context'),self);self.coding_auto_compact.setToolTip(self.tr('Before a follow-up run, summarize a long previous task and answer using the selected model. This uses an additional model request.'));self.coding_auto_compact.setChecked(session.get('coding_auto_compact',self.store.config['settings'].get('desktop_code_auto_compact',True) is True));self.coding_auto_compact.toggled.connect(self.save_coding_auto_compact);self.coding_auto_compact.hide()
         self.roles={}
@@ -1271,10 +1271,11 @@ class CodeTab(QWidget):
             if self.goal_enabled.isChecked() and len((resume or {}).get('task',prompt))>16000:raise ValueError(self.tr('Goal objectives must be at most 16,000 characters so they can be saved and resumed.'))
             context=self.session.get('coding_context') if self.use_context.isChecked() and self.can_use_previous_context() and not continuation else None
             if context:
-                from .context_compaction import coding_effective_context
+                from .context_compaction import coding_effective_context, should_compact_coding
                 snapshot=self.session.get('coding_compaction')
                 if snapshot:context=coding_effective_context(context,snapshot)
-                elif self.coding_auto_compact.isChecked() and len(context['task'])+len(context['answer'])>=3000:
+                elif self.coding_auto_compact.isChecked() and should_compact_coding(
+                        context,heavy.get('context_limit'),coding_limits(self.store.config['settings'].get('coding_limits'))['context_bytes']):
                     self.compact_coding_context(auto_start=True,connection=heavy);return
             refs=(([self.mcp_primary_ref] if self.mcp_primary_ref else [])+self.mcp_extra_refs) if self.window.mcp_access.isChecked() else []
             from .code_setup import resolve_mcp_profiles, shared_run_options
@@ -1336,7 +1337,6 @@ class CodeTab(QWidget):
 
     def refresh_scope_controls(self):
         matches=self.can_use_previous_context()
-        if not matches:self.use_context.setChecked(False)
         self.use_context.setEnabled(not self.job and matches)
         self.continue_button.setEnabled(not self.job and self.can_continue())
         if self.session.get('coding_file_scope','project')!=self.file_scope.currentData():
@@ -1796,10 +1796,9 @@ class CodeTab(QWidget):
                 self.session.pop('coding_resume',None)
                 secrets=self.draft_secrets()
                 original=(self.job.resume_context or {}).get('task',self.job.prompt)
-                context={'task':plain(scrub(original,secrets)),'answer':plain(event['text'])}
+                context={'task':context_text(scrub(original,secrets)),'answer':context_text(event['text'])}
                 self.session['coding_context']=context;self.session.pop('coding_compaction',None)
                 self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
-                self.use_context.setChecked(False)
             self.stop_subagents('stopped');self.session['code_state']='limited' if event.get('limited') else event['status'];self.finish();self.record(kind,self.tr('Coding turn completed.') if event.get('response_shown') and event['status']=='completed' else event['text'])
             if event.get('usage'):self.record('usage',event['usage'])
 

@@ -469,8 +469,8 @@ Befehl:
         </message>
         <message>
             <location filename="../code_ui.py" line="233" />
-            <source>Send the previous task and answer with the next run, up to 2,048 characters each.</source>
-            <translation>Senden Sie die vorherige Aufgabe und beantworten Sie sie im nächsten Durchgang, jeweils bis zu 2.048 Zeichen.</translation>
+            <source>Send the previous task and answer with the next run.</source>
+            <translation>Vorherige Aufgabe und Antwort beim nächsten Durchlauf mitsenden.</translation>
         </message>
         <message>
             <location filename="../code_ui.py" line="234" />

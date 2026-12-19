@@ -2,6 +2,7 @@
 import copy
 import math
 import re
+from .coding import valid_coding_context
 
 
 class SessionError(ValueError):
@@ -238,8 +239,7 @@ def validate_session(value, ident=None):
             require(isinstance(snapshot['digest'],str) and len(snapshot['digest'])==64 and all(c in '0123456789abcdef' for c in snapshot['digest']))
             require(isinstance(snapshot['summary'],str) and 0<len(snapshot['summary'].strip())<=2048)
         if 'coding_context' in data:
-            context=data['coding_context'];require(isinstance(context,dict) and set(context)=={'task','answer'})
-            require(all(isinstance(v,str) and len(v)<=2048 for v in context.values()))
+            require(valid_coding_context(data['coding_context']))
         if 'coding_resume' in data:
             resume=data['coding_resume'];require(isinstance(resume,dict) and {'task','evidence'}<=set(resume) and not set(resume)-{'task','evidence','images','documents'})
             require(isinstance(resume['task'],str) and len(resume['task'])<=16000 and isinstance(resume['evidence'],str) and len(resume['evidence'])<=24000)

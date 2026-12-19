@@ -17,6 +17,7 @@ from concurrent.futures import FIRST_COMPLETED, wait as wait_futures
 import time
 import unicodedata
 import uuid
+from .coding import coding_messages, valid_coding_context
 from . import core,compat_tools,responses_tools,ollama_tools
 from .tools import Limits,Runtime,Registry,DEFINITIONS,ToolCall,ToolResult,Source,ResearchError,LimitError,AccessError
 from .code_limits import coding_limits,FULL_TEXT_BYTES
@@ -676,7 +677,7 @@ class CodingRun:
         from .document_reader import validate_documents
         import copy
         self.images=list(images or []);self.documents=copy.deepcopy(validate_documents(documents or []))
-        if context is not None and (not isinstance(context,dict) or set(context)!={'task','answer'} or any(not isinstance(v,str) or len(v)>2048 for v in context.values())):raise ValueError('Invalid previous coding context')
+        if context is not None and not valid_coding_context(context):raise ValueError('Invalid previous coding context')
         self.context=dict(context) if context else None
         if resume_context is not None and (not isinstance(resume_context,dict) or set(resume_context)!={'task','evidence'} or not isinstance(resume_context['task'],str) or len(resume_context['task'])>16000 or not isinstance(resume_context['evidence'],str) or len(resume_context['evidence'])>24000):raise ValueError('Invalid coding continuation context')
         self.resume_context=dict(resume_context) if resume_context else None
@@ -1091,7 +1092,7 @@ class CodingRun:
             guidance_payload=None
             messages=[]
             if self.context:
-                messages=[{'role':'user','text':self.context['task']},{'role':'assistant','text':self.context['answer']}]
+                messages=coding_messages(self.context)
                 runtime.charge('context_bytes',len(json.dumps(messages).encode()),runtime.limits.context_bytes)
             prompt=self.prompt
             if self.resume_context:

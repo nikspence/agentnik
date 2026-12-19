@@ -6,6 +6,7 @@ create summaries outside an active run and keep the original transcript intact.
 import copy
 import hashlib
 import json
+from .coding import coding_messages, valid_coding_context
 from . import core
 
 MAX_SUMMARY_CHARS = 16000
@@ -81,8 +82,17 @@ def should_compact(messages, snapshot, context_limit, pending_bytes=0):
     return tool_bytes>=core.MAX_SAVED_TOOL_CONTEXT*3//4 or (type(context_limit) is int and context_limit>0 and approximate>=context_limit*3*0.7)
 
 
+def should_compact_coding(context, context_limit, byte_limit):
+    # Match the coding runtime's JSON charge and Chat's rough token estimate.
+    if len(json.dumps(coding_messages(context))) >= byte_limit * 0.75:
+        return True
+    if type(context_limit) is not int or context_limit <= 0:
+        return False
+    return sum(len(v.encode('utf-8')) for v in context.values()) >= context_limit * 3 * 0.7
+
+
 def coding_digest(context):
-    if not isinstance(context,dict) or set(context)!={'task','answer'} or any(not isinstance(v,str) or len(v)>2048 for v in context.values()):
+    if not valid_coding_context(context):
         raise ValueError('Invalid previous coding context')
     return hashlib.sha256(json.dumps(context,sort_keys=True,ensure_ascii=False).encode('utf-8')).hexdigest()
 

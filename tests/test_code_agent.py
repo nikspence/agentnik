@@ -2003,7 +2003,7 @@ class ModelCoding(unittest.TestCase):
             self.assertEqual(events[-1]['status'],'completed')
             messages=bodies[0]['messages'];self.assertEqual([m['role'] for m in messages],['system','user','assistant','user'])
             self.assertEqual([m['content'] for m in messages[1:]],['Earlier task','Earlier answer','Follow up'])
-            with self.assertRaises(ValueError):CodingRun(C,directory,'x',context={'task':'x'*2049,'answer':'y'})
+            with self.assertRaises(ValueError):CodingRun(C,directory,'x',context={'task':'x'*16_000_001,'answer':'y'})
 
     def test_project_search_returns_redacted_results_to_model(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1565,8 +1565,11 @@ class CodingWorkspace(unittest.TestCase):
                 tab=window.tabs.currentWidget();app.processEvents()
                 for role,model in [('heavy','my-heavy-coder')]:
                     combo,field=tab.roles[role];combo.setCurrentIndex(combo.findData('Gateway'));field.setText(model)
-                tab.composer.setPlainText('Create a test file')
-                replies=[Wire(chat(calls=[call('write_file',{'path':'test.txt','content':'approved content'})],finish='tool_calls'),False),Wire(chat('Created test.txt'),False)]
+                self.assertTrue(tab.use_context.isChecked())
+                task='Create a test file'+' with details'*300
+                answer='Created test.txt'+(' more details'*1000)+' FINAL LINE'
+                tab.composer.setPlainText(task)
+                replies=[Wire(chat(calls=[call('write_file',{'path':'test.txt','content':'approved content'})],finish='tool_calls'),False),Wire(chat(answer),False)]
                 with patch.object(core,'open_request',side_effect=replies) as endpoint,patch('subprocess.Popen') as process:
                     tab.start_coding();settle(lambda:bool(tab.pending_fingerprint))
                     self.assertFalse((project/'test.txt').exists())
@@ -1575,16 +1578,26 @@ class CodingWorkspace(unittest.TestCase):
                     self.assertEqual((project/'test.txt').read_text(),'approved content');self.assertEqual(endpoint.call_count,2);process.assert_not_called()
                 saved=next(s for s in store.list_sessions() if s['id']==session['id'])
                 self.assertNotIn('private-model-key',json.dumps(saved))
-                self.assertEqual(saved['coding_context']['task'],'Create a test file')
+                self.assertEqual(saved['coding_context'],{'task':task,'answer':answer})
                 window.close_tab(window.tabs.indexOf(tab));window.open_session(saved);app.processEvents()
                 reopened=window.tabs.currentWidget();self.assertEqual(reopened.roles['heavy'][1].text(),'my-heavy-coder')
                 self.assertEqual(set(reopened.roles),{'heavy'});self.assertIsNone(reopened.job)
-                self.assertIn('Created test.txt',reopened.session['coding_context']['answer']);self.assertFalse(reopened.use_context.isChecked())
-                reopened.use_context.setChecked(True);reopened.composer.setPlainText('Follow up');bodies=[]
-                def reply(c,url,body,timeout):bodies.append(body);return Wire(chat('Follow-up complete'),False)
+                self.assertIn('Created test.txt',reopened.session['coding_context']['answer']);self.assertTrue(reopened.use_context.isChecked())
+                reopened.composer.setPlainText('Follow up');bodies=[]
+                def reply(c,url,body,timeout):
+                    bodies.append(json.dumps(body))
+                    return Wire(chat('Follow-up complete'),False)
                 with patch.object(core,'open_request',side_effect=reply):
                     reopened.start_coding();settle(lambda:reopened.job is None)
-                self.assertIn('Create a test file',json.dumps(bodies[0]));self.assertIn('Created test.txt',json.dumps(bodies[0]))
+                self.assertEqual(len(bodies),1)
+                self.assertIn(task,bodies[0]);self.assertIn(answer,bodies[0])
+                self.assertTrue(reopened.use_context.isChecked())
+                reopened.use_context.setChecked(False)
+                reopened.composer.setPlainText('Independent task')
+                with patch.object(core,'open_request',side_effect=reply):
+                    reopened.start_coding();settle(lambda:reopened.job is None)
+                self.assertEqual(len(bodies),2)
+                self.assertNotIn('Follow-up complete',bodies[1])
                 self.assertFalse(reopened.use_context.isChecked())
             finally:window.close();app.processEvents();store.db.close()
 

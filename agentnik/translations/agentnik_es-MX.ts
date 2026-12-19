@@ -469,8 +469,8 @@ Comando:
         </message>
         <message>
             <location filename="../code_ui.py" line="233" />
-            <source>Send the previous task and answer with the next run, up to 2,048 characters each.</source>
-            <translation>Envía la tarea anterior y responde con la siguiente ejecución, hasta 2048 caracteres cada una.</translation>
+            <source>Send the previous task and answer with the next run.</source>
+            <translation>Envía la tarea y la respuesta anteriores en la próxima ejecución.</translation>
         </message>
         <message>
             <location filename="../code_ui.py" line="234" />

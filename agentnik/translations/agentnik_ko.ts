@@ -469,8 +469,8 @@ Command:
         </message>
         <message>
             <location filename="../code_ui.py" line="233" />
-            <source>Send the previous task and answer with the next run, up to 2,048 characters each.</source>
-            <translation>이전 작업을 보내고 다음 실행으로 응답합니다(각각 최대 2,048자).</translation>
+            <source>Send the previous task and answer with the next run.</source>
+            <translation>다음 실행에 이전 작업과 답변을 포함합니다.</translation>
         </message>
         <message>
             <location filename="../code_ui.py" line="234" />
