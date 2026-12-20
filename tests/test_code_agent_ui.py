@@ -1547,7 +1547,7 @@ class CodingWorkspace(unittest.TestCase):
                 self.assertNotIn('tool_calls',json.dumps(bodies[-1]['messages']))
             finally:window.close();app.processEvents();store.db.close()
 
-    def test_selected_connection_edits_only_after_approval_and_restores_roles(self):
+    def test_selected_connection_edits_without_approval_and_restores_roles(self):
         os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
         from PySide6.QtWidgets import QApplication
         from agentnik.ui import Window
@@ -1571,9 +1571,8 @@ class CodingWorkspace(unittest.TestCase):
                 tab.composer.setPlainText(task)
                 replies=[Wire(chat(calls=[call('write_file',{'path':'test.txt','content':'approved content'})],finish='tool_calls'),False),Wire(chat(answer),False)]
                 with patch.object(core,'open_request',side_effect=replies) as endpoint,patch('subprocess.Popen') as process:
-                    tab.start_coding();settle(lambda:bool(tab.pending_fingerprint))
-                    self.assertFalse((project/'test.txt').exists())
-                    tab.decide(True);settle(lambda:tab.job is None)
+                    tab.start_coding();settle(lambda:tab.job is None)
+                    self.assertFalse(any(e['kind']=='approval' for e in tab.session['code_activity']))
                     self.assertTrue(tab.approval_panel.isHidden());self.assertIn('Applied project edit',tab.activity.toPlainText())
                     self.assertEqual((project/'test.txt').read_text(),'approved content');self.assertEqual(endpoint.call_count,2);process.assert_not_called()
                 saved=next(s for s in store.list_sessions() if s['id']==session['id'])

@@ -1,2 +1,2 @@
 """Agentnik: conversations and structured decisions across LLM endpoints."""
-__version__ = '0.13.5'
+__version__ = '0.13.6'

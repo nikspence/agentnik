@@ -218,6 +218,36 @@ class ModelCoding(unittest.TestCase):
                     self.assertFalse(any(event['kind']=='operation_proposal' for event in events))
                     self.assertEqual(events[-1]['status'],'completed')
 
+    def test_web_preserves_file_shell_and_machine_review_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for web in (False, True):
+                for review in (False, True):
+                    with self.subTest(web=web, review=review):
+                        run=CodingRun(C,directory,'Inspect',web_enabled=web)
+                        run.configure_interaction(trusted_project=True,hardened_interaction=True,
+                                                  review_project_edits=review,review_machine_edits=True)
+                        self.assertEqual(run.review_project_edits,review)
+                        self.assertFalse(run.shell_without_approval)
+                        run.set_shell_without_approval(True)
+                        self.assertTrue(run.shell_without_approval)
+                        self.assertTrue(run.machine_edit_review_required())
+
+    def test_web_directory_and_image_follow_desktop_approval_policy(self):
+        from test_image_generation import png
+        with tempfile.TemporaryDirectory() as directory:
+            config={'connection':C,'model':'vendor/image','endpoint':''}
+            run=CodingRun(dict(C,stream=False),directory,'Create an asset',web_enabled=True,image_config=config)
+            run.configure_interaction(trusted_project=True,hardened_interaction=True,review_project_edits=False)
+            args={'prompt':'Blue circle','path':'assets/image.png','reference_paths':'[]','aspect_ratio':'1:1','background':'auto'}
+            replies=[Wire(chat(calls=[call('create_directory',{'path':'assets'},'dir')],finish='tool_calls'),False),
+                     Wire(chat(calls=[call('image_gen',args,'image')],finish='tool_calls'),False),Wire(chat('Done'),False)]
+            generated={'data':png(),'mime':'image/png','suffix':'.png','cost':0}
+            events=[]
+            with patch.object(core,'open_request',side_effect=replies),patch('agentnik.image_generation.generate',return_value=generated),patch.object(run,'review',return_value=False) as review:
+                run.run(events.append)
+            review.assert_not_called()
+            self.assertTrue(Path(directory,'assets/image.png').is_file(),events)
+
     def test_image_tool_generates_project_asset_and_returns_no_binary_to_model(self):
         from test_image_generation import png
         image=png();events=[];bodies=[]
