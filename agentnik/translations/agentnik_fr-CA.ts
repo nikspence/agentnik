@@ -51,6 +51,10 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>up to {seconds} seconds</source>
+            <translation>jusqu'à {seconds} secondes</translation>
+        </message>
+        <message>
             <source>Image inspection</source>
             <translation>Inspection des images</translation>
         </message>
@@ -398,7 +402,7 @@ Recommandation de sécurité : Non vérifié.</translation>
             <source>SHELL COMMAND
 Working directory: {cwd}
 Shell: {shell}
-Time limit: up to {seconds} seconds; output limit: {size} bytes.
+Time limit: {limit}; output limit: {size} bytes.
 The command runs with your account permissions, including network and access outside the project. It is not sandboxed.
 Inherited environment variables: {environment}
 
@@ -407,7 +411,7 @@ Command:
             <translation>COMMANDE DE COQUILLE
 Répertoire de travail : {cwd}
 Coque : {shell}
-Limite de temps : jusqu'à {seconds} secondes ; limite de sortie : {size} octets.
+Limite de temps : {limit} ; limite de sortie : {size} octets.
 La commande s'exécute avec les autorisations de votre compte, y compris le réseau et l'accès en dehors du projet. Ce n’est pas un bac à sable.
 Variables d'environnement héritées : {environment}
 
@@ -2723,6 +2727,14 @@ Recommandation : {recommendation}</translation>
     </context>
     <context>
         <name>CodingLimitsDialog</name>
+        <message>
+            <source>Shell command timeout (seconds)</source>
+            <translation>Délai de la commande shell (secondes)</translation>
+        </message>
+        <message>
+            <source>For unlimited shell and test commands, set both the shell timeout and run or goal step time to 0. In goal mode, also set goal active time to 0. You can still cancel.</source>
+            <translation>Pour exécuter les commandes shell et les tests sans limite de temps, réglez à 0 le délai de la commande et la durée de l’exécution ou de l’étape. En mode objectif, réglez aussi la durée active de l’objectif à 0. Vous pouvez toujours annuler.</translation>
+        </message>
         <message>
             <location filename="../code_ui.py" line="116" />
             <source>Run or goal step time (seconds)</source>

@@ -150,10 +150,10 @@ with pexpect.spawn("ssh", args, encoding="utf-8", timeout=12) as session:
     session.send("/permissions require\r")
     session.expect_exact("code>")
     session.send("/settings limits all unlimited\r")
-    session.expect_exact("rounds=unlimited, requests=unlimited, calls=unlimited, turn_seconds=unlimited.")
+    session.expect_exact("rounds=unlimited, requests=unlimited, calls=unlimited, turn_seconds=unlimited, shell_seconds=unlimited.")
     session.expect_exact("code>")
     session.send("/settings limits all default\r")
-    session.expect_exact("rounds=48, requests=50, calls=96, turn_seconds=3600.")
+    session.expect_exact("rounds=48, requests=50, calls=96, turn_seconds=3600, shell_seconds=1800.")
     session.expect_exact("code>")
     assert not requests
     session.send("/draft\r")

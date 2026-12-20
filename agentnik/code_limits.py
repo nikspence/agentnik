@@ -6,10 +6,11 @@ FIELDS = {
     'requests': (50, 1, 256),
     'calls': (96, 1, 256),
     'turn_seconds': (3600, 1, 7200),
+    'shell_seconds': (1800, 1, 63_072_000),
     'model_seconds': (300, 10, 7200),
     'context_bytes': (16000000, 4096, 64000000),
 }
-UNLIMITED_FIELDS = frozenset({'rounds', 'requests', 'calls', 'turn_seconds'})
+UNLIMITED_FIELDS = frozenset({'rounds', 'requests', 'calls', 'turn_seconds', 'shell_seconds'})
 
 FULL_TEXT_BYTES=128_000
 PATCH_FILE_BYTES=10_000_000
@@ -31,10 +32,13 @@ def goal_limits(value=None):
 def coding_limits(value=None):
     if value is None:
         return {key: limits[0] for key, limits in FIELDS.items()}
-    if not isinstance(value, dict) or set(value) not in (set(FIELDS),set(FIELDS)-{'model_seconds'}):
+    if not isinstance(value, dict):
         raise ValueError('Invalid coding limits')
     value=dict(value)
-    value.setdefault('model_seconds',FIELDS['model_seconds'][0])
+    for key in ('model_seconds', 'shell_seconds'):
+        value.setdefault(key, FIELDS[key][0])
+    if set(value) != set(FIELDS):
+        raise ValueError('Invalid coding limits')
     for key, (_, minimum, maximum) in FIELDS.items():
         if key in UNLIMITED_FIELDS and type(value[key]) is int and value[key] == 0:
             continue

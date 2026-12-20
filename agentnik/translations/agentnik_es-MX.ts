@@ -51,6 +51,10 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>up to {seconds} seconds</source>
+            <translation>hasta {seconds} segundos</translation>
+        </message>
+        <message>
             <source>Image inspection</source>
             <translation>Inspección de imágenes</translation>
         </message>
@@ -398,7 +402,7 @@ Recomendación de seguridad: No comprobado.</translation>
             <source>SHELL COMMAND
 Working directory: {cwd}
 Shell: {shell}
-Time limit: up to {seconds} seconds; output limit: {size} bytes.
+Time limit: {limit}; output limit: {size} bytes.
 The command runs with your account permissions, including network and access outside the project. It is not sandboxed.
 Inherited environment variables: {environment}
 
@@ -407,7 +411,7 @@ Command:
             <translation>COMANDO DE CONCHA
 Directorio de trabajo: {cwd}
 Carcasa: {shell}
-Límite de tiempo: hasta {seconds} segundos; límite de salida: {size} bytes.
+Límite de tiempo: {limit}; límite de salida: {size} bytes.
 El comando se ejecuta con los permisos de su cuenta, incluida la red y el acceso fuera del proyecto. No está en una zona de pruebas.
 Variables de entorno heredadas: {environment}
 
@@ -2723,6 +2727,14 @@ Recomendación: {recommendation}</translation>
     </context>
     <context>
         <name>CodingLimitsDialog</name>
+        <message>
+            <source>Shell command timeout (seconds)</source>
+            <translation>Tiempo límite del comando de shell (segundos)</translation>
+        </message>
+        <message>
+            <source>For unlimited shell and test commands, set both the shell timeout and run or goal step time to 0. In goal mode, also set goal active time to 0. You can still cancel.</source>
+            <translation>Para ejecutar comandos y pruebas sin límite de tiempo, establece en 0 los límites del comando y de la ejecución o paso del objetivo. En modo objetivo, establece también en 0 el tiempo activo del objetivo. Puedes cancelar en cualquier momento.</translation>
+        </message>
         <message>
             <location filename="../code_ui.py" line="116" />
             <source>Run or goal step time (seconds)</source>

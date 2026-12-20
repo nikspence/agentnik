@@ -177,7 +177,7 @@ class CodingLimitsDialog(QDialog):
     def __init__(self,parent,values,goal_values=None):
         super().__init__(parent);self.setWindowTitle(self.tr('Coding run limits'))
         layout=QVBoxLayout(self);form=QFormLayout();layout.addLayout(form);self.fields={}
-        labels={'rounds':self.tr('Tool rounds'),'requests':self.tr('Model requests'),'calls':self.tr('Tool calls'),'turn_seconds':self.tr('Run or goal step time (seconds)'),'model_seconds':self.tr('Model call timeout (seconds)'),'context_bytes':self.tr('Retained context (bytes)')}
+        labels={'rounds':self.tr('Tool rounds'),'requests':self.tr('Model requests'),'calls':self.tr('Tool calls'),'turn_seconds':self.tr('Run or goal step time (seconds)'),'shell_seconds':self.tr('Shell command timeout (seconds)'),'model_seconds':self.tr('Model call timeout (seconds)'),'context_bytes':self.tr('Retained context (bytes)')}
         for key,(_,minimum,maximum) in FIELDS.items():
             box=QSpinBox();box.setRange(0 if key in UNLIMITED_FIELDS else minimum,maximum)
             if key in UNLIMITED_FIELDS:box.setSpecialValueText(self.tr('Unlimited'))
@@ -185,7 +185,7 @@ class CodingLimitsDialog(QDialog):
         self.goal_fields={}
         for key,label in (('steps',self.tr('Goal steps')),('seconds',self.tr('Goal active time (seconds)'))):
             box=QSpinBox();box.setRange(GOAL_FIELDS[key][1],GOAL_FIELDS[key][2]);box.setSpecialValueText(self.tr('Unlimited'));box.setValue(goal_limits(goal_values)[key]);form.addRow(label,box);self.goal_fields[key]=box
-        hint=QLabel(self.tr('Run limits are shared by the model, subagents, and web research. In goal mode they reset for each step; the separate goal limits cover the current run. Continuing a stopped goal starts fresh limits.')+'\n'+self.tr('The model timeout covers waiting for the first token and the complete response. The run, step, or goal time limit can end a request sooner.'));hint.setWordWrap(True);layout.addWidget(hint)
+        hint=QLabel(self.tr('Run limits are shared by the model, subagents, and web research. In goal mode they reset for each step; the separate goal limits cover the current run. Continuing a stopped goal starts fresh limits.')+'\n'+self.tr('The model timeout covers waiting for the first token and the complete response. The run, step, or goal time limit can end a request sooner.')+'\n'+self.tr('For unlimited shell and test commands, set both the shell timeout and run or goal step time to 0. In goal mode, also set goal active time to 0. You can still cancel.'));hint.setWordWrap(True);layout.addWidget(hint)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel|QDialogButtonBox.StandardButton.RestoreDefaults)
         buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject)
         buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(self.reset);layout.addWidget(buttons)
@@ -1742,7 +1742,9 @@ class CodeTab(QWidget):
             elif operation=='project_memory':
                 text=self.tr('PROJECT MEMORY PROPOSAL\nProject: {project}\nReview the complete proposed entry and previous value below.').format(project=proposal['cwd'])+'\n\n'+json.dumps({'previous':proposal['previous'],'proposed':proposal['entry']},ensure_ascii=False,indent=2)
             elif operation=='run_shell':
-                text=self.tr('SHELL COMMAND\nWorking directory: {cwd}\nShell: {shell}\nTime limit: up to {seconds} seconds; output limit: {size} bytes.\nThe command runs with your account permissions, including network and access outside the project. It is not sandboxed.\nInherited environment variables: {environment}\n\nCommand:\n{command}').format(cwd=proposal['cwd'],shell=proposal['shell'],seconds=proposal['max_seconds'],size=proposal['max_output_bytes'],environment=', '.join(proposal['environment_keys']),command=proposal['command'])
+                seconds=proposal['max_seconds']
+                limit=self.tr('Unlimited') if seconds=='unlimited' else self.tr('up to {seconds} seconds').format(seconds=seconds)
+                text=self.tr('SHELL COMMAND\nWorking directory: {cwd}\nShell: {shell}\nTime limit: {limit}; output limit: {size} bytes.\nThe command runs with your account permissions, including network and access outside the project. It is not sandboxed.\nInherited environment variables: {environment}\n\nCommand:\n{command}').format(cwd=proposal['cwd'],shell=proposal['shell'],limit=limit,size=proposal['max_output_bytes'],environment=', '.join(proposal['environment_keys']),command=proposal['command'])
             else:
                 label=self.tr('DELETE FILE') if operation=='delete_file' else self.tr('CREATE DIRECTORY')
                 text=self.tr('{operation}\nProject: {project}\nPath: {path}\nSafety recommendation: Not checked.').format(operation=label,project=proposal['cwd'],path=proposal['path'])

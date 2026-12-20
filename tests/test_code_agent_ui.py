@@ -1335,6 +1335,9 @@ class CodingWorkspace(unittest.TestCase):
                 tab.show_advice({'answers':{'risk':{'choice':'danger','confidence':.9}}},'one')
                 self.assertIn('DANGER',tab.advice_label.text());self.assertIn('90%',tab.advice_label.text());self.assertTrue(tab.approve.isEnabled())
                 tab.job.decide.return_value=True;tab.decide(False)
+                tab.receive({'run_id':'run','kind':'operation_proposal','fingerprint':'unbounded','proposal':dict(proposal,max_seconds='unlimited')})
+                self.assertIn('Time limit: Unlimited',tab.approval.toPlainText())
+                tab.decide(False)
                 tab.receive({'run_id':'run','kind':'operation_proposal','fingerprint':'two','proposal':{'operation':'delete_file','cwd':str(project),'path':'old.txt','diff':'-old text'}})
                 self.assertIn('DELETE FILE',tab.approval.toPlainText());self.assertIn('-old text',tab.diff.toPlainText());self.assertTrue(tab.diff.isVisible())
                 tab.job=None;tab.run_id=None
@@ -1412,14 +1415,14 @@ class CodingWorkspace(unittest.TestCase):
             root=Path(directory);project=root/'project';project.mkdir();store=Store(root/'data');window=Window(store)
             try:
                 ident=window.repositories.put(project);session=window.repositories.session(ident);store.save(session);window.open_session(session)
-                tab=window.tabs.currentWidget();values=coding_limits();values['rounds']=12;values['turn_seconds']=600;values['model_seconds']=480
+                tab=window.tabs.currentWidget();values=coding_limits();values['rounds']=12;values['turn_seconds']=600;values['model_seconds']=480;values['shell_seconds']=0
                 with patch('agentnik.code_ui.CodingLimitsDialog') as dialog:
                     dialog.return_value.exec.return_value=QDialog.DialogCode.Accepted;dialog.return_value.values.return_value=values;dialog.return_value.goal_values.return_value={'steps':4,'seconds':120}
                     tab.configure_limits()
                 self.assertEqual(store.config['settings']['coding_limits'],values);self.assertEqual(store.config['settings']['coding_goal_limits'],{'steps':4,'seconds':120})
-                dialog=CodingLimitsDialog(tab,values,{'steps':4,'seconds':120});self.assertEqual(dialog.fields['model_seconds'].value(),480);self.assertEqual(dialog.goal_fields['steps'].value(),4);dialog.reset();self.assertEqual(dialog.values(),coding_limits());self.assertEqual(dialog.goal_values(),{'steps':0,'seconds':0});dialog.close()
+                dialog=CodingLimitsDialog(tab,values,{'steps':4,'seconds':120});self.assertEqual(dialog.fields['shell_seconds'].text(),'Unlimited');self.assertEqual(dialog.fields['model_seconds'].value(),480);self.assertEqual(dialog.goal_fields['steps'].value(),4);dialog.reset();self.assertEqual(dialog.values(),coding_limits());self.assertEqual(dialog.goal_values(),{'steps':0,'seconds':0});dialog.close()
                 dialog=CodingLimitsDialog(tab,values,{'steps':4,'seconds':120})
-                for key,maximum in {'rounds':128,'requests':256,'calls':256,'turn_seconds':7200,'model_seconds':7200,'context_bytes':64000000}.items():
+                for key,maximum in {'rounds':128,'requests':256,'calls':256,'turn_seconds':7200,'shell_seconds':63072000,'model_seconds':7200,'context_bytes':64000000}.items():
                     self.assertEqual(dialog.fields[key].maximum(),maximum);dialog.fields[key].setValue(maximum)
                 for key,maximum in {'steps':2000000,'seconds':63072000}.items():self.assertEqual(dialog.goal_fields[key].maximum(),maximum);dialog.goal_fields[key].setValue(maximum)
                 self.assertEqual(dialog.values()['calls'],256);self.assertEqual(dialog.goal_values()['steps'],2000000);dialog.close()

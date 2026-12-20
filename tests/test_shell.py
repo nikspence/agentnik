@@ -26,12 +26,37 @@ class RetryingTemporaryDirectory(tempfile.TemporaryDirectory):
 
 
 class ShellExecutor(unittest.TestCase):
+    def test_short_command_timeout_stops_long_process(self):
+        with RetryingTemporaryDirectory() as directory:
+            command='Start-Sleep -Seconds 30' if os.name=='nt' else 'sleep 30'
+            with self.assertRaisesRegex(LimitError,'Shell command time limit'):
+                shell.execute(command,directory,Runtime(),timeout_seconds=1)
+
+    def test_unlimited_shell_still_obeys_run_limit(self):
+        with RetryingTemporaryDirectory() as directory:
+            runtime=Runtime(limits=Limits(turn_seconds=1))
+            command='Start-Sleep -Seconds 30' if os.name=='nt' else 'sleep 30'
+            with self.assertRaisesRegex(LimitError,'turn time limit'):
+                shell.execute(command,directory,runtime,timeout_seconds=0)
+
+    def test_unlimited_command_can_be_cancelled(self):
+        with RetryingTemporaryDirectory() as directory:
+            runtime=Runtime(limits=Limits(turn_seconds=float('inf')))
+            command='Start-Sleep -Seconds 30' if os.name=='nt' else 'sleep 30'
+            timer=threading.Timer(1,runtime.cancel.set)
+            timer.start()
+            try:
+                with self.assertRaises(InterruptedError):
+                    shell.execute(command,directory,runtime,timeout_seconds=0)
+            finally:
+                timer.cancel()
+
     def test_goal_deadline_stops_running_command_and_retains_prior_effects(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);runtime=Runtime(limits=Limits(turn_seconds=90));out=[]
             command="Set-Content -LiteralPath 'started.txt' -Value 'yes'; Start-Sleep -Seconds 60; Set-Content -LiteralPath 'late.txt' -Value 'no'" if os.name=='nt' else "printf yes > started.txt; sleep 60; printf no > late.txt"
             def run():
-                try:shell.execute(command,directory,runtime)
+                try:shell.execute(command,directory,runtime,timeout_seconds=0)
                 except Exception as exc:out.append(exc)
             thread=threading.Thread(target=run);thread.start()
             try:
@@ -85,7 +110,7 @@ class ShellExecutor(unittest.TestCase):
             command="$p = Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 30' -PassThru; Set-Content -LiteralPath '"+escaped+"' -Value $p.Id; Start-Sleep -Seconds 30"
             runtime=Runtime();out=[]
             def run():
-                try:shell.execute(command,directory,runtime)
+                try:shell.execute(command,directory,runtime,timeout_seconds=0)
                 except Exception as exc:out.append(exc)
             thread=threading.Thread(target=run);thread.start()
             try:

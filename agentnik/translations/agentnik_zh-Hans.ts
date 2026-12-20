@@ -51,6 +51,10 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>up to {seconds} seconds</source>
+            <translation>最长{seconds}秒</translation>
+        </message>
+        <message>
             <source>Image inspection</source>
             <translation>图像检查</translation>
         </message>
@@ -398,7 +402,7 @@ Safety recommendation: Not checked.</source>
             <source>SHELL COMMAND
 Working directory: {cwd}
 Shell: {shell}
-Time limit: up to {seconds} seconds; output limit: {size} bytes.
+Time limit: {limit}; output limit: {size} bytes.
 The command runs with your account permissions, including network and access outside the project. It is not sandboxed.
 Inherited environment variables: {environment}
 
@@ -407,7 +411,7 @@ Command:
             <translation>外壳命令
 工作目录：{cwd}
 外壳：{shell}
-时间限制：最长{seconds}秒；输出限制：{size} 字节。
+时间限制：{limit}；输出限制：{size} 字节。
 该命令使用您的帐户权限运行，包括网络和项目外部的访问权限。它不是沙盒的。
 继承的环境变量：{environment}
 
@@ -2723,6 +2727,14 @@ Recommendation: {recommendation}</source>
     </context>
     <context>
         <name>CodingLimitsDialog</name>
+        <message>
+            <source>Shell command timeout (seconds)</source>
+            <translation>Shell 命令超时（秒）</translation>
+        </message>
+        <message>
+            <source>For unlimited shell and test commands, set both the shell timeout and run or goal step time to 0. In goal mode, also set goal active time to 0. You can still cancel.</source>
+            <translation>要让 Shell 命令和测试不限时，请将命令超时和运行或目标步骤时间均设为 0。在目标模式下，还需将目标活动时间设为 0。随时可以取消。</translation>
+        </message>
         <message>
             <location filename="../code_ui.py" line="116" />
             <source>Run or goal step time (seconds)</source>

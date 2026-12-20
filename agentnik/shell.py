@@ -1,4 +1,5 @@
 """Bounded, explicitly approved shell execution; not an OS sandbox."""
+import math
 import os
 from pathlib import Path
 import re
@@ -7,9 +8,10 @@ import subprocess
 import threading
 import time
 from .tools import LimitError
+from .code_limits import FIELDS
 
 MAX_OUTPUT = 32000
-MAX_SECONDS = 1800
+DEFAULT_SECONDS = FIELDS['shell_seconds'][0]
 _ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-_])')
 
 
@@ -64,7 +66,16 @@ def snapshot_environment():
     return dict(os.environ)
 
 
-def execute(command,cwd,runtime,environment=None,program=None):
+def review_seconds(runtime, timeout_seconds):
+    """Show the shortest active deadline at the time of review."""
+    now = time.monotonic()
+    remaining = min(timeout_seconds or math.inf, runtime.started + runtime.limits.turn_seconds - now)
+    if runtime.external_deadline is not None:
+        remaining = min(remaining, runtime.external_deadline - now)
+    return 'unlimited' if math.isinf(remaining) else max(0, int(remaining))
+
+
+def execute(command,cwd,runtime,environment=None,program=None,*,timeout_seconds=DEFAULT_SECONDS):
     """Execute with closed stdin, bounded captured output, and process-tree cleanup."""
     runtime.check();shell=program or shell_path()
     environment=snapshot_environment() if environment is None else dict(environment)
@@ -84,10 +95,11 @@ def execute(command,cwd,runtime,environment=None,program=None):
             finally:process.stdout.close()
         reader=threading.Thread(target=drain,daemon=True);reader.start()
         runtime.check();process.stdin.write(command.encode('utf-8')+b'\n');process.stdin.close()
-        deadline=min(time.monotonic()+MAX_SECONDS,runtime.started+runtime.limits.turn_seconds)
+        deadline=time.monotonic()+timeout_seconds if timeout_seconds else None
         while process.poll() is None:
+            # Cancellation and run/goal deadlines still apply to unlimited commands.
             runtime.check()
-            if time.monotonic()>=deadline:raise LimitError('Shell command time limit reached')
+            if deadline is not None and time.monotonic()>=deadline:raise LimitError('Shell command time limit reached')
             runtime.cancel.wait(.05)
         code=process.returncode
     finally:

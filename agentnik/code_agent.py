@@ -883,7 +883,7 @@ class CodingRun:
             with self.lock:self.pending=None
 
     def run(self,emit):
-        runtime=Runtime(self.cancel,Limits(argument_bytes=1000000,model_bytes=2000000,request_seconds=45,**{key:value or math.inf for key,value in self.limits.items() if key!='model_seconds'}))
+        runtime=Runtime(self.cancel,Limits(argument_bytes=1000000,model_bytes=2000000,request_seconds=45,**{key:value or math.inf for key,value in self.limits.items() if key not in ('model_seconds','shell_seconds')}))
         if self.goal:
             self.goal_started=time.monotonic()
             if self.goal_budget['seconds']:runtime.external_deadline=self.goal_started+max(0,self.goal_budget['seconds']-self.goal_elapsed)
@@ -2302,8 +2302,8 @@ class CodingRun:
                                 raise ProjectToolError('Invalid command or working directory. Use an existing project directory and a nonempty command without control characters.')
                             environment=shell.snapshot_environment()
                             cwd_identity=files.directory_identity(cwd)
-                            proposal={'operation':'run_shell','cwd':str(cwd),'path':args['path'],'command':command,'shell':shell.shell_path(),'environment_keys':sorted(environment),'environment_hash':hashlib.sha256(json.dumps(environment,sort_keys=True).encode()).hexdigest(),'max_seconds':int(max(0,min(shell.MAX_SECONDS,runtime.limits.turn_seconds-(time.monotonic()-runtime.started)))),'max_output_bytes':shell.MAX_OUTPUT}
-                            if runtime.external_deadline is not None:proposal['max_seconds']=min(proposal['max_seconds'],max(0,int(runtime.external_deadline-time.monotonic())))
+                            shell_seconds=self.limits['shell_seconds']
+                            proposal={'operation':'run_shell','cwd':str(cwd),'path':args['path'],'command':command,'shell':shell.shell_path(),'environment_keys':sorted(environment),'environment_hash':hashlib.sha256(json.dumps(environment,sort_keys=True).encode()).hexdigest(),'max_seconds':shell.review_seconds(runtime,shell_seconds),'max_output_bytes':shell.MAX_OUTPUT}
                             if call.name=='run_tests':proposal.update(purpose='tests',test_format=args['format'])
                             while True:
                                 allowed=review(proposal,lambda e:event(e.pop('kind'),**e),runtime,'operation_proposal');runtime.check()
@@ -2318,7 +2318,7 @@ class CodingRun:
                             if allowed:
                                 event('output',text='Running shell command in '+args['path']+':\n'+command)
                                 if self.latest_test_report is not None:self.test_report_may_be_stale=True
-                                result={'approved':True,**shell.execute(command,str(cwd),runtime,environment=environment,program=proposal['shell'])}
+                                result={'approved':True,**shell.execute(command,str(cwd),runtime,environment=environment,program=proposal['shell'],timeout_seconds=shell_seconds)}
                                 if call.name=='run_tests':
                                     result['test_report']=parse_report(result,args['format']);self.latest_test_report=scrub({**result['test_report'],'command':command,'path':args['path'],'exit_code':result['exit_code'],'completed_at':__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()},secrets);self.test_report_may_be_stale=False;event('output',text='Test report: '+json.dumps(result['test_report']))
                                 event('output',text='Command finished with exit code '+str(result['exit_code'])+'.\n'+result['output'][:1800])

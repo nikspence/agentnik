@@ -510,7 +510,9 @@ def configure_code(store, arguments, root=None):
             for key, (_, low, high) in GOAL_FIELDS.items()
         ]
     run_help = ("Use /settings limits NAME VALUE (or default, or unlimited where listed). "
-                "Use /settings limits all unlimited or /settings limits all default to change run budgets together.")
+                "Use /settings limits all unlimited or /settings limits all default to change run budgets together. "
+                "Shell and test commands also stop at the run or goal deadline. For long jobs set shell_seconds "
+                "and turn_seconds to unlimited, and check /settings goal seconds in goal mode.")
     goal_help = "Use /settings goal steps|seconds VALUE (or default or unlimited)."
     if arguments == ["tls"]:
         mode = "relaxed" if settings.get("relaxed_tls") else "strict"

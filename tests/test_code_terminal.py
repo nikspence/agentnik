@@ -1837,6 +1837,11 @@ class TerminalRunTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             store = Store(directory)
             try:
+                configure_code(store, ["limits", "shell_seconds", "86400"])
+                self.assertIn("shell_seconds: 86400", configure_code(store, ["limits"]))
+                configure_code(store, ["limits", "shell_seconds", "unlimited"])
+                self.assertEqual(store.config["settings"]["coding_limits"]["turn_seconds"],3600)
+                self.assertIn("shell_seconds: unlimited", configure_code(store, ["limits"]))
                 configure_code(store, ["limits", "model_seconds", "180"])
                 configure_code(store, ["limits", "context_bytes", "5000"])
                 for mode in ("unlimited", "default"):

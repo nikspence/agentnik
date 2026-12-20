@@ -51,6 +51,10 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>up to {seconds} seconds</source>
+            <translation>bis zu {seconds} Sekunden</translation>
+        </message>
+        <message>
             <source>Image inspection</source>
             <translation>Bildprüfung</translation>
         </message>
@@ -398,7 +402,7 @@ Sicherheitsempfehlung: Nicht geprüft.</translation>
             <source>SHELL COMMAND
 Working directory: {cwd}
 Shell: {shell}
-Time limit: up to {seconds} seconds; output limit: {size} bytes.
+Time limit: {limit}; output limit: {size} bytes.
 The command runs with your account permissions, including network and access outside the project. It is not sandboxed.
 Inherited environment variables: {environment}
 
@@ -407,7 +411,7 @@ Command:
             <translation>SHELL-BEFEHL
 Arbeitsverzeichnis: {cwd}
 Gehäuse: {shell}
-Zeitlimit: bis zu {seconds} Sekunden; Ausgabelimit: {size} Bytes.
+Zeitlimit: {limit}; Ausgabelimit: {size} Bytes.
 Der Befehl wird mit Ihren Kontoberechtigungen ausgeführt, einschließlich Netzwerk- und Zugriffsberechtigungen außerhalb des Projekts. Es handelt sich nicht um eine Sandbox.
 Geerbte Umgebungsvariablen: {environment}
 
@@ -2723,6 +2727,14 @@ Empfehlung: {recommendation}</translation>
     </context>
     <context>
         <name>CodingLimitsDialog</name>
+        <message>
+            <source>Shell command timeout (seconds)</source>
+            <translation>Zeitlimit für Shell-Befehle (Sekunden)</translation>
+        </message>
+        <message>
+            <source>For unlimited shell and test commands, set both the shell timeout and run or goal step time to 0. In goal mode, also set goal active time to 0. You can still cancel.</source>
+            <translation>Für unbegrenzte Shell-Befehle und Tests setzen Sie das Zeitlimit für Shell-Befehle und die Lauf- oder Zielschrittzeit auf 0. Setzen Sie im Zielmodus auch die aktive Zielzeit auf 0. Sie können jederzeit abbrechen.</translation>
+        </message>
         <message>
             <location filename="../code_ui.py" line="116" />
             <source>Run or goal step time (seconds)</source>

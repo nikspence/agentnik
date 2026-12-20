@@ -1644,7 +1644,7 @@ class ModelCoding(unittest.TestCase):
 
     def test_unlimited_turn_keeps_per_command_timeout_in_shell_review(self):
         from agentnik.code_limits import coding_limits
-        from agentnik.shell import MAX_SECONDS
+        from agentnik.shell import DEFAULT_SECONDS
 
         with tempfile.TemporaryDirectory() as directory:
             proposal = call('run_shell', {'path': '.', 'command': 'echo fixture'})
@@ -1660,7 +1660,25 @@ class ModelCoding(unittest.TestCase):
             with patch.object(core, 'open_request', side_effect=replies), patch('agentnik.shell.execute') as execute:
                 run.run(emit)
                 execute.assert_not_called()
-            self.assertEqual([item['max_seconds'] for item in proposals], [MAX_SECONDS])
+            self.assertEqual([item['max_seconds'] for item in proposals], [DEFAULT_SECONDS])
+
+    def test_shell_and_test_timeout_reaches_review_and_execution(self):
+        from agentnik.code_limits import coding_limits
+        for tool,seconds in [('run_shell',0),('run_tests',86400)]:
+            with self.subTest(tool=tool),tempfile.TemporaryDirectory() as directory:
+                args={'path':'.','command':'echo fixture'}
+                if tool=='run_tests':args['format']='auto'
+                run=CodingRun(dict(C,stream=False),directory,'Test',limits=dict(coding_limits(),turn_seconds=0,shell_seconds=seconds))
+                replies=[Wire(chat(calls=[call(tool,args)],finish='tool_calls'),False),Wire(chat('Done'),False)]
+                reviews=[]
+                def emit(event):
+                    if event['kind']=='operation_proposal':
+                        reviews.append(event['proposal']['max_seconds'])
+                        run.decide(event['fingerprint'],True)
+                with patch.object(core,'open_request',side_effect=replies),patch('agentnik.shell.execute',return_value={'exit_code':0,'output':'ok','truncated':False}) as execute:
+                    run.run(emit)
+                self.assertEqual(reviews,[seconds or 'unlimited'])
+                self.assertEqual(execute.call_args.kwargs['timeout_seconds'],seconds)
 
     def test_shell_switch_applies_before_and_during_approval(self):
         for goal,initial,tool in ((False,True,'run_shell'),(False,False,'run_tests'),(True,True,'run_shell'),(True,False,'run_tests')):
@@ -1927,14 +1945,14 @@ class ModelCoding(unittest.TestCase):
 
     def test_legacy_coding_limits_inherit_model_timeout_without_mutation(self):
         from agentnik.code_limits import coding_limits
-        legacy=coding_limits();legacy.pop('model_seconds');legacy['turn_seconds']=300
+        legacy=coding_limits();legacy.pop('shell_seconds');self.assertEqual(coding_limits(legacy)['shell_seconds'],1800);legacy.pop('model_seconds');legacy['turn_seconds']=300
         result=coding_limits(legacy)
         self.assertEqual(result['model_seconds'],300);self.assertEqual(result['turn_seconds'],300)
         self.assertNotIn('model_seconds',legacy)
 
     def test_coding_limits_reject_invalid_values(self):
         from agentnik.code_limits import coding_limits
-        for bad in ({},{**coding_limits(),'calls':-1},{**coding_limits(),'requests':True},{**coding_limits(),'turn_seconds':99999},{**coding_limits(),'model_seconds':0},{**coding_limits(),'model_seconds':True},{**coding_limits(),'model_seconds':7201}):
+        for bad in ({},{**coding_limits(),'shell_seconds':True},{**coding_limits(),'shell_seconds':-1},{**coding_limits(),'shell_seconds':63072001},{**coding_limits(),'calls':-1},{**coding_limits(),'requests':True},{**coding_limits(),'turn_seconds':99999},{**coding_limits(),'model_seconds':0},{**coding_limits(),'model_seconds':True},{**coding_limits(),'model_seconds':7201}):
             with self.assertRaises(ValueError):coding_limits(bad)
 
     def test_more_than_128_tool_calls_can_run_with_increased_limit(self):

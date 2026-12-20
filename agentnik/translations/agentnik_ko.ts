@@ -51,6 +51,10 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>up to {seconds} seconds</source>
+            <translation>최대 {seconds}초</translation>
+        </message>
+        <message>
             <source>Image inspection</source>
             <translation>이미지 검사</translation>
         </message>
@@ -398,7 +402,7 @@ Safety recommendation: Not checked.</source>
             <source>SHELL COMMAND
 Working directory: {cwd}
 Shell: {shell}
-Time limit: up to {seconds} seconds; output limit: {size} bytes.
+Time limit: {limit}; output limit: {size} bytes.
 The command runs with your account permissions, including network and access outside the project. It is not sandboxed.
 Inherited environment variables: {environment}
 
@@ -407,7 +411,7 @@ Command:
             <translation>셸 명령
 작업 디렉터리: {cwd}
 셸: {shell}
-시간 제한: 최대 {seconds}초; 출력 제한: {size}바이트.
+시간 제한: {limit}; 출력 제한: {size}바이트.
 명령은 네트워크와 프로젝트 외부 접근을 포함하여 사용자 계정 권한으로 실행됩니다. 샌드박스에서 실행되지 않습니다.
 상속된 환경 변수: {environment}
 
@@ -2723,6 +2727,14 @@ Recommendation: {recommendation}</source>
     </context>
     <context>
         <name>CodingLimitsDialog</name>
+        <message>
+            <source>Shell command timeout (seconds)</source>
+            <translation>셸 명령 시간 제한(초)</translation>
+        </message>
+        <message>
+            <source>For unlimited shell and test commands, set both the shell timeout and run or goal step time to 0. In goal mode, also set goal active time to 0. You can still cancel.</source>
+            <translation>셸 명령과 테스트를 시간 제한 없이 실행하려면 셸 명령과 실행 또는 목표 단계의 시간 제한을 모두 0으로 설정하세요. 목표 모드에서는 목표 활성 시간도 0으로 설정하세요. 언제든지 취소할 수 있습니다.</translation>
+        </message>
         <message>
             <location filename="../code_ui.py" line="116" />
             <source>Run or goal step time (seconds)</source>
