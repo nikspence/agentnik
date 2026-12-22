@@ -1,15 +1,15 @@
 """Offline checks for Code HTTP transfers and project publication."""
 import io
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import errno
+import hashlib
 import json
 from pathlib import Path
 import tempfile
-import threading
 import unittest
 from unittest.mock import Mock, patch
 
 from agentnik import code_http, core
-from agentnik.code_agent import CodingRun
+from agentnik.code_agent import CodingRun, ProjectFiles
 from agentnik.tools import ResearchError, Runtime
 from test_code_agent import C, call
 from test_compat_tools import chat
@@ -26,26 +26,100 @@ def response(data, size=None):
 
 
 class DownloadTests(unittest.TestCase):
-    def test_download_rejects_an_incomplete_response(self):
-        connection = Mock(sock=None)
-        connection.getresponse.return_value = response(b'partial', size=20)
-        with (
-            patch.object(code_http, 'resolve_public', return_value=('https://example.org/file', [])),
-            patch.object(code_http, 'PinnedConnection', return_value=connection),
-        ):
-            with self.assertRaisesRegex(ResearchError, 'Incomplete'):
-                code_http.download('https://example.org/file', Runtime(), ())
-        connection.close.assert_called_once()
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.files = ProjectFiles(self.root)
+        self.path = self.root / 'archive.bin'
+        self.url = 'https://example.org/archive'
+        self.connection = Mock(sock=None)
+        self.enterContext(patch.object(code_http, 'resolve_public', return_value=(self.url, [])))
+        self.enterContext(patch.object(code_http, 'PinnedConnection', return_value=self.connection))
 
-    def test_code_download_publishes_only_after_approval_and_returns_metadata(self):
-        for approved in (False, True):
-            with self.subTest(approved=approved), tempfile.TemporaryDirectory() as directory:
-                path = Path(directory, 'archive.bin')
-                run = CodingRun(dict(C, stream=False), directory, 'Download the archive', web_enabled=True)
-                run.configure_interaction(trusted_project=False, hardened_interaction=True)
+    def fetch(self, reply, runtime=None, check=lambda: None):
+        self.connection.getresponse.return_value = reply
+        return code_http.download_file(self.files, self.path.name, self.url, runtime or Runtime(), (), check)
+
+    def test_large_download_with_and_without_length(self):
+        chunk = b'x' * code_http.CHUNK_BYTES
+        count = 48
+        size = len(chunk) * count
+        for length in (str(size), None):
+            with self.subTest(length=length):
+                reply = Mock(status=200)
+                reply.getheader.side_effect = lambda key, default=None: length if key == 'Content-Length' else default
+                reply.read1.side_effect = [chunk] * count + [b'']
+                result = self.fetch(reply)
+                self.assertEqual(result['size_bytes'], size)
+                self.assertEqual(self.path.stat().st_size, size)
+                with self.path.open('rb') as stream:
+                    self.assertEqual(result['sha256'], hashlib.file_digest(stream, 'sha256').hexdigest())
+                self.path.unlink()
+
+    def test_download_rejects_an_incomplete_response(self):
+        with self.assertRaisesRegex(ResearchError, 'Incomplete'):
+            self.fetch(response(b'partial', size=20))
+        self.connection.close.assert_called_once()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_no_space_cleans_up(self):
+        with patch.object(code_http.os, 'fsync', side_effect=OSError(errno.ENOSPC, 'full')):
+            with self.assertRaisesRegex(ResearchError, 'disk space'):
+                self.fetch(response(b'content'))
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_cancellation_prevents_publication(self):
+        runtime = Runtime()
+        reply = response(b'content')
+        reply.read1 = Mock(side_effect=lambda size: runtime.cancel.set() or b'content')
+        with self.assertRaises(InterruptedError):
+            self.fetch(reply, runtime)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_existing_or_concurrent_destination_is_preserved(self):
+        def create_destination():
+            if self.connection.request.called:
+                self.path.write_bytes(b'other')
+
+        with self.assertRaises(ValueError):
+            self.fetch(response(b'content'), check=create_destination)
+        with self.assertRaises(ValueError):
+            self.fetch(response(b'content'))
+        self.connection.request.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), b'other')
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_replaced_temporary_file_is_neither_published_nor_deleted(self):
+        replaced = self.root / 'original'
+
+        def swap():
+            if self.connection.request.called:
+                temporary = next(self.root.glob('.agentnik-download-*'))
+                temporary.rename(replaced)
+                temporary.write_bytes(b'other')
+
+        with self.assertRaisesRegex(ResearchError, 'destination changed'):
+            self.fetch(response(b'content'), check=swap)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(next(self.root.glob('.agentnik-download-*')).read_bytes(), b'other')
+
+    def test_redirect_to_private_address_is_blocked(self):
+        reply = Mock(status=302)
+        reply.getheader.return_value = 'http://127.0.0.1/private'
+        with self.assertRaises(ResearchError):
+            self.fetch(reply)
+        self.connection.request.assert_called_once()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_code_download_skips_approval_and_returns_only_metadata(self):
+        for trusted in (False, True):
+            with self.subTest(trusted=trusted):
+                run = CodingRun(dict(C, stream=False), str(self.root), 'Download the archive', web_enabled=True)
+                run.configure_interaction(trusted_project=trusted, hardened_interaction=True, review_project_edits=True)
+                args = {'url': self.url, 'path': self.path.name}
                 requests = [
-                    Wire(chat(calls=[call('download_file', {'url': 'https://example.org/archive', 'path': path.name})],
-                              finish='tool_calls'), False),
+                    Wire(chat(calls=[call('download_file', args)], finish='tool_calls'), False),
                     Wire(chat('Done'), False),
                 ]
                 bodies = []
@@ -54,152 +128,21 @@ class DownloadTests(unittest.TestCase):
                     bodies.append(json.loads(json.dumps(body)))
                     return requests.pop(0)
 
+                events = []
+
                 def emit(event):
+                    events.append(event['kind'])
                     if event['kind'] == 'operation_proposal':
-                        self.assertFalse(path.exists())
-                        self.assertTrue(run.decide(event['fingerprint'], approved))
+                        run.decide(event['fingerprint'], False)
 
                 payload = b'binary-fixture-marker\x00'
-                with (
-                    patch.object(core, 'open_request', side_effect=send),
-                    patch.object(code_http, 'download', return_value=('application/octet-stream', payload)) as fetch,
-                ):
+                self.connection.getresponse.return_value = response(payload)
+                with patch.object(core, 'open_request', side_effect=send):
                     run.run(emit)
-                self.assertEqual(fetch.call_count, int(approved))
-                self.assertEqual(path.exists(), approved)
+                self.assertNotIn('operation_proposal', events)
+                self.assertNotIn('http_request', json.dumps(bodies[0]['tools']))
+                self.assertIn('download_file', json.dumps(bodies[0]['tools']))
                 self.assertNotIn('binary-fixture-marker', json.dumps(bodies))
-                if approved:
-                    self.assertEqual(path.read_bytes(), payload)
-                    self.assertIn('sha256', json.dumps(bodies[-1]))
-
-
-class HTTPRequestTests(unittest.TestCase):
-    def test_a_configured_local_api_can_receive_post(self):
-        received = []
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                received.append(self.rfile.read(int(self.headers['Content-Length'])))
-                data = b'{"created":true}'
-                self.send_response(201)
-                self.send_header('Content-Type','application/json')
-                self.send_header('Content-Length',str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def log_message(self, *args):
-                pass
-
-        with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
-            target = code_http.HttpTarget.create(f'http://127.0.0.1:{server.server_port}')
-            thread=threading.Thread(target=server.serve_forever,daemon=True)
-            thread.start()
-            try:
-                url=target.origin+'/items'
-                args={'method':'POST','url':url,'headers':'{"Content-Type":"application/json"}','body':'{"name":"fixture"}','path':''}
-                with self.assertRaises(ResearchError):
-                    code_http.prepare_request(args,())
-                method,url,headers,body=code_http.prepare_request(args,(),target)
-                result,_=code_http.exchange(method,url,headers,body,Runtime(),target=target)
-                self.assertEqual(received,[b'{"name":"fixture"}'])
-                self.assertEqual(result['status'],201)
-                self.assertEqual(result['text'],'{"created":true}')
-            finally:
-                server.shutdown()
-                thread.join()
-
-    def test_authentication_is_only_sent_to_exact_configured_https_origin(self):
-        target=code_http.HttpTarget.create('https://api.example.org:8443','Authorization','Bearer secret-fixture')
-        connection=Mock(sock=None)
-        connection.getresponse.side_effect=[response(b''),response(b'')]
-        with (
-            patch.object(code_http,'configured_addresses',return_value=(target.origin+'/api',[])) as configured,
-            patch.object(code_http,'resolve_public',return_value=('https://other.example.org/api',[])),
-            patch.object(code_http,'PinnedConnection',return_value=connection) as open_connection,
-        ):
-            code_http.exchange('GET',target.origin+'/api',{},None,Runtime(),target=target)
-            code_http.exchange('GET','https://other.example.org/api',{},None,Runtime(),target=target)
-        configured.assert_called_once()
-        self.assertTrue(open_connection.call_args_list[0].kwargs['require_tls_verification'])
-        self.assertEqual(connection.request.call_args_list[0].kwargs['headers']['Authorization'],'Bearer secret-fixture')
-        self.assertNotIn('Authorization',connection.request.call_args_list[1].kwargs['headers'])
-        self.assertNotIn('secret-fixture',repr(target))
-        self.assertIn('secret-fixture',target.secrets())
-        with self.assertRaisesRegex(ValueError,'requires HTTPS'):
-            code_http.HttpTarget.create('http://localhost:8000','Authorization','Bearer fixture')
-
-    def test_code_request_redacts_credentials_from_model_response(self):
-        target=code_http.HttpTarget.create('https://api.example.org','Authorization','Bearer secret-fixture')
-        with tempfile.TemporaryDirectory() as directory:
-            run=CodingRun(dict(C,stream=False),directory,'Check the endpoint',web_enabled=True,search_provider='managed')
-            run.configure_interaction(trusted_project=True,hardened_interaction=True,http_target=target)
-            args={'method':'GET','url':target.origin+'/api','headers':'{}','body':'','path':''}
-            replies=[Wire(chat(calls=[call('http_request',args)],finish='tool_calls'),False),
-                     Wire(chat('Done'),False)]
-            bodies=[]
-            events=[]
-
-            def send(connection,url,body,timeout):
-                bodies.append(json.loads(json.dumps(body)))
-                return replies.pop(0)
-
-            with (
-                patch.object(core,'open_request',side_effect=send),
-                patch.object(code_http,'exchange',return_value=({'status':200,'text':'secret-fixture'},b'')) as exchange,
-            ):
-                run.run(events.append)
-            self.assertEqual(exchange.call_args.kwargs['target'],target)
-            self.assertEqual(len(bodies),2,events[-3:])
-            self.assertTrue(any('[redacted]' in m.get('content','') for m in bodies[-1]['messages'] if m['role']=='tool'))
-            self.assertNotIn('secret-fixture',json.dumps(bodies))
-
-    def test_head_returns_status_without_reading_body(self):
-        connection = Mock(sock=None)
-        reply = response(b'unused data')
-        reply.status = 405
-        reply.read1 = Mock(side_effect=AssertionError('HEAD must not read the body'))
-        connection.getresponse.return_value = reply
-        with (
-            patch.object(code_http, 'resolve_public', return_value=('https://example.org/api?q=1', [])),
-            patch.object(code_http, 'PinnedConnection', return_value=connection),
-        ):
-            result, data = code_http.exchange('HEAD','https://example.org/api?q=1',{},None,Runtime())
-        self.assertEqual(result['status'],405)
-        self.assertIsNone(data)
-        connection.request.assert_called_once_with('HEAD','/api?q=1',body=None,headers={'Accept-Encoding':'identity'})
-        reply.read1.assert_not_called()
-
-    def test_api_permissions_are_enforced_before_network(self):
-        for method, trusted, approved, expected in (
-            ('GET',False,False,1), ('PUT',False,True,0), ('POST',True,False,0),
-            ('PUT',True,True,1), ('PATCH',True,True,1), ('DELETE',True,True,1),
-        ):
-            with self.subTest(method=method,trusted=trusted,approved=approved), tempfile.TemporaryDirectory() as directory:
-                run = CodingRun(dict(C, stream=False), directory, 'Test the API', web_enabled=True,search_provider='managed')
-                run.configure_interaction(trusted_project=trusted,hardened_interaction=True)
-                args={'method':method,'url':'https://example.org/api','headers':'{}','body':'','path':''}
-                replies=[Wire(chat(calls=[call('http_request',args)],finish='tool_calls'),False),Wire(chat('Done'),False)]
-                proposals=[]
-                finished=[]
-
-                def emit(event):
-                    if event['kind']=='operation_proposal':
-                        proposals.append(event['proposal'])
-                        run.decide(event['fingerprint'],approved)
-                    if event['kind']=='finished':
-                        finished.append(event['status'])
-
-                with (
-                    patch.object(core,'open_request',side_effect=replies),
-                    patch.object(code_http,'exchange',return_value=({'status':200},b'')) as exchange,
-                ):
-                    run.run(emit)
-                self.assertEqual(exchange.call_count,expected)
-                self.assertEqual(len(proposals),int(trusted and method!='GET'))
-                self.assertEqual(finished,['completed'])
-
-    def test_request_rejects_authentication_and_transport_headers(self):
-        args={'method':'POST','url':'https://example.org/api','body':'{}','path':''}
-        for name in ('Authorization','Host','Cookie','Transfer-Encoding'):
-            with self.subTest(name=name),self.assertRaisesRegex(ValueError,'restricted'):
-                code_http.prepare_request({**args,'headers':json.dumps({name:'fixture'})},())
+                self.assertEqual(self.path.read_bytes(), payload)
+                self.assertIn('sha256', json.dumps(bodies[-1]))
+                self.path.unlink()

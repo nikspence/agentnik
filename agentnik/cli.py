@@ -340,7 +340,6 @@ def _terminal_session(options, root, lease, images, shell_jobs):
     machine_scope = False
     require_approval = True
     trusted_root_identity = None
-    http_target = None
 
     def prompt_label():
         modes = [name for name, enabled in (("machine", machine_scope), ("allow-all", not require_approval))
@@ -422,8 +421,7 @@ def _terminal_session(options, root, lease, images, shell_jobs):
         nonlocal context, context_model, context_route, use_context, last_goal_turn, web_enabled, vision_enabled, memory_enabled
         nonlocal mcp_selection, mcp_priority, show_thinking, skill_pins, require_approval, machine_scope, composer, trusted_root_identity
         trusted_root_identity = None
-        nonlocal rejected_draft, draft_to_edit, http_target
-        http_target = None
+        nonlocal rejected_draft, draft_to_edit
         rejected_draft = draft_to_edit = ""
         context = last_goal_turn = None
         context_model = ""
@@ -503,8 +501,7 @@ def _terminal_session(options, root, lease, images, shell_jobs):
                   "/memory           List local project memory; show ID, on, or off\n"
                   "/attach PATH      Include a project image or document in the next task\n"
                   "/attachments      List queued files; remove NUMBER or clear\n"
-                  "/web on|off       Enable or disable web research for this session\n"
-                  "/http [ORIGIN|off] Set or inspect the HTTP target. /http auth ORIGIN [HEADER] adds a private header.\n"
+                  "/web on|off       Enable or disable web research and automatic public downloads\n"
                   "/vision [on|off]  Show or change model image inspection for this session\n"
                   "/thinking on|off  Show model-provided thinking when available\n"
                   "/skills           List, preview or select project and user skills\n"
@@ -829,40 +826,9 @@ def _terminal_session(options, root, lease, images, shell_jobs):
                       "Shell commands that need separate review still prompt. " + image_policy)
                 if machine_scope:
                     print("Machine file changes normally skip approval (allow-all).")
-        elif command == "/http" or command.startswith("/http "):
-            from .code_http import HttpTarget
-            parts = command.split()
-            if len(parts)==1:
-                print(f"HTTP target: {http_target.origin}" if http_target else "No configured HTTP target.")
-                continue
-            if parts[1:]==['off']:
-                http_target = None
-                print("HTTP target cleared.")
-                continue
-            try:
-                if len(parts)==2 and parts[1]!='auth':
-                    target = HttpTarget.create(parts[1])
-                elif parts[1]=='auth' and len(parts) in (3,4):
-                    origin = HttpTarget.create(parts[2]).origin
-                    if not origin.startswith('https://'):
-                        raise ValueError("A credential requires HTTPS.")
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("error", GetPassWarning)
-                        value = getpass("HTTP credential header value (hidden): ")
-                    if not value:
-                        raise ValueError("A credential value is required.")
-                    target = HttpTarget.create(origin, parts[3] if len(parts)==4 else 'Authorization', value)
-                    del value
-                else:
-                    raise ValueError("Use /http ORIGIN, /http auth ORIGIN [HEADER], or /http off.")
-            except (ValueError, EOFError, KeyboardInterrupt, GetPassWarning) as exc:
-                print(str(exc) if isinstance(exc,ValueError) else "HTTP target setup cancelled.")
-                continue
-            http_target = target
-            print(f"HTTP target: {target.origin}. Enable Web and trust the project to use it.")
         elif command in ("/web on", "/web off"):
             web_enabled = command.endswith(" on")
-            print("Web research enabled for next task. Queries may go to configured or fallback services."
+            print("Web research enabled for next task. Public downloads can create new project files without approval. Queries may go to configured or fallback services."
                   if web_enabled else "Web research disabled.")
         elif command in ("/thinking on", "/thinking off"):
             show_thinking = command.endswith(" on")
@@ -1287,7 +1253,7 @@ def _terminal_session(options, root, lease, images, shell_jobs):
                                 skills=list(skill_pins), skill_pins=skill_pins,
                                 **research_options)
                 run.configure_interaction(trusted_project=trusted_root_identity is not None, hardened_interaction=True,
-                                          trusted_root_identity=trusted_root_identity, http_target=http_target, shell_jobs=shell_jobs,
+                                          trusted_root_identity=trusted_root_identity, shell_jobs=shell_jobs,
                                           shell_without_approval=not require_approval,
                                           review_project_edits=require_approval, stream_activity=True,
                                           show_thinking=show_thinking, machine_scope=machine_scope)
@@ -1309,7 +1275,6 @@ def _terminal_session(options, root, lease, images, shell_jobs):
                         connection_name, connection, resume["task"] if resume else command, session_id, goal=goal,
                         skill_pins=skill_pins, machine_scope=machine_scope, mcp_selection=mcp_selection,
                         extra_secrets=[
-                            *(http_target.secrets() if http_target else ()),
                             *(item.get("key") for item in research_options["web_backends"]),
                             research_options.get("image_config", {}).get("connection", {}).get("api_key"),
                             (advice or {}).get("api_key"),
