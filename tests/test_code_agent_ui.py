@@ -19,17 +19,18 @@ class CodingWorkspace(unittest.TestCase):
         from PySide6.QtWidgets import QApplication,QDialog,QComboBox,QPlainTextEdit
         from agentnik.ui import Window
         from agentnik.code_agent import CodingRun
-        from test_shell_jobs import WAIT
+        from test_shell import RetryingTemporaryDirectory
+        from test_shell_jobs import WAIT, SHELL_START_TIMEOUT
 
         app=QApplication.instance() or QApplication([])
-        def wait_for(condition):
-            deadline=time.monotonic()+15
+        def wait_for(condition,timeout=15):
+            deadline=time.monotonic()+timeout
             while not condition() and time.monotonic()<deadline:
                 app.processEvents()
                 time.sleep(.01)
             self.assertTrue(condition())
 
-        with tempfile.TemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
+        with RetryingTemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
             root=Path(directory);project=root/'project';project.mkdir()
             store=Store(root/'data');window=Window(store)
             try:
@@ -48,7 +49,7 @@ class CodingWorkspace(unittest.TestCase):
                     wait_for(lambda:tab.job is None)
                 jobs=tab.shell_jobs
                 key=jobs.list()[0]['job_id']
-                wait_for(lambda:'ready' in jobs.get(key,'output')['output'])
+                wait_for(lambda:'ready' in jobs.get(key,'output')['output'],SHELL_START_TIMEOUT)
                 def inspect(dialog):
                     self.assertEqual(dialog.findChild(QComboBox).currentData(),key)
                     self.assertIn('ready',dialog.findChild(QPlainTextEdit).toPlainText())

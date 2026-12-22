@@ -1,7 +1,6 @@
 """Offline model and local process tests for session-owned background commands."""
 import json
 import os
-import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -12,25 +11,36 @@ from agentnik.code_terminal import drive_run
 from agentnik.shell_jobs import ShellJobs, JobError
 from agentnik.tools import Runtime
 from test_code_agent import C, Wire, call, chat
+from test_shell import RetryingTemporaryDirectory
 
+# Hosted Windows runners can take over 15 seconds to start PowerShell.
+SHELL_START_TIMEOUT = 60 if os.name == 'nt' else 15
 WAIT = "Write-Output 'ready'; Start-Sleep -Seconds 60" if os.name == 'nt' else 'echo ready; sleep 60'
 
 
 class BackgroundJobs(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
+        directory = RetryingTemporaryDirectory()
         self.root = directory.name
         self.addCleanup(directory.cleanup)
         self.jobs = ShellJobs()
-        self.addCleanup(self.jobs.close)
+        self.addCleanup(self.close_jobs)
+
+    def close_jobs(self):
+        # close() signals the workers asynchronously, including on test failure.
+        self.jobs.close()
+        deadline = time.monotonic() + 15
+        while self.jobs.active() and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.assertFalse(self.jobs.active(), self.jobs.list())
 
     def launch(self, command=WAIT, seconds=0, runtime=None, secrets=()):
         job = self.jobs.start(command, self.root, runtime or Runtime(), shell.snapshot_environment(),
                               shell.shell_path(), seconds, secrets)
         return job['job_id']
 
-    def wait(self, key, predicate):
-        deadline = time.monotonic() + 15
+    def wait(self, key, predicate, timeout=15):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             job = self.jobs.get(key, 'output')
             if predicate(job):
@@ -40,7 +50,7 @@ class BackgroundJobs(unittest.TestCase):
 
     def test_live_output_stop_and_session_isolation(self):
         key = self.launch()
-        self.wait(key, lambda j: 'ready' in j['output'])
+        self.wait(key, lambda j: 'ready' in j['output'], SHELL_START_TIMEOUT)
         self.assertEqual(self.jobs.list()[0]['status'], 'running')
         self.assertNotIn('output', self.jobs.get(key))
         with self.assertRaises(JobError):
@@ -63,7 +73,7 @@ class BackgroundJobs(unittest.TestCase):
         command = ("Write-Output ('X'*40000); Write-Output 'secret-fixture'; Write-Output 'last'; exit 7"
                    if os.name=='nt' else "printf '%40000s' x; echo secret-fixture; echo last; exit 7")
         key = self.launch(command, secrets=['secret-fixture'])
-        job = self.wait(key, lambda j: j['exit_code'] is not None)
+        job = self.wait(key, lambda j: j['exit_code'] is not None, SHELL_START_TIMEOUT)
         self.assertEqual(job['exit_code'], 7)
         self.assertEqual(job['status'], 'failed')
         self.assertTrue(job['truncated'])
@@ -92,7 +102,7 @@ class BackgroundJobs(unittest.TestCase):
         self.assertIn('error',self.model('run_shell',args,trusted=False))
         self.assertFalse(self.jobs.list())
         key = self.model('run_shell',args)['job_id']
-        self.wait(key, lambda j:'ready' in j['output'])
+        self.wait(key, lambda j:'ready' in j['output'], SHELL_START_TIMEOUT)
         def query(action, **options):
             return self.model('shell_job',dict(action=action,job_id='' if action=='list' else key),**options)
         self.assertEqual(query('list')['jobs'][0]['job_id'],key)
