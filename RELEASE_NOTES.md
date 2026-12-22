@@ -1,15 +1,16 @@
-# Agentnik v0.13.6
+# Agentnik v0.13.7
 
-- **Fewer approval prompts in desktop Code.** Project file changes, including deletions and moves, apply without per-file approval even when the project is untrusted. In trusted projects, Code can generate images without a separate prompt for each image. Image requests may incur provider charges.
-- **Web respects your approval settings.** Enabling Web no longer forces individual reviews for project edits, shell commands, or subsequent operations covered by a run-wide MCP or local Git approval. Terminal Code keeps its selected review mode.
-- **Project trust still controls execution.** Shell commands require a trusted project and default to asking for approval. Desktop changes outside the project still require review.
-- **Coding context is unchanged.** The longer saved context and checked-by-default **Send previous context** option from v0.13.5 remain in place.
+- **Background shell jobs.** Ask Code to start a command in the background and check its progress on later turns. Use **Shell jobs** on desktop or `/jobs` in the terminal to list jobs, inspect recent output and exit codes, or stop a job. Closing the session stops its jobs.
+- **Configurable shell timeout.** Shell and test commands still default to 30 minutes. For long training jobs, open **Settings > Code and goal limits** and set both the shell timeout and run or goal step time to **0 (Unlimited)**. In goal mode, also set goal active time to 0.
+- **Terminal settings.** Use `/settings limits shell_seconds unlimited` and `/settings limits turn_seconds unlimited` for long jobs. Use `/jobs output ID` to read the latest 32,000 bytes of combined output. Save full logs and training checkpoints to disk.
+
+[Background jobs and training guide](https://github.com/nikspence/agentnik/blob/v0.13.7/CODING_GUIDE.md#background-shell-jobs)
 
 Install either interface on Python 3.11 or newer:
 
 ```sh
-python -m pip install "agentnik[desktop]==0.13.6"
-python -m pip install "agentnik[terminal]==0.13.6"
+python -m pip install "agentnik[desktop]==0.13.7"
+python -m pip install "agentnik[terminal]==0.13.7"
 ```
 
-The unsigned Windows x64 ZIP includes both `Agentnik.exe` and `Agentnik-Terminal.exe`. Verify its SHA-256 sidecar, extract the complete archive, and keep the shared `_internal` directory next to both launchers. The terminal remains a preview. See the [terminal guide](https://github.com/nikspence/agentnik/blob/v0.13.6/TERMINAL_CODE.md).
+The unsigned Windows x64 ZIP includes both `Agentnik.exe` and `Agentnik-Terminal.exe`. Verify its SHA-256 sidecar, extract the complete archive, and keep the shared `_internal` directory next to both launchers. The terminal remains a preview. See the [terminal guide](https://github.com/nikspence/agentnik/blob/v0.13.7/TERMINAL_CODE.md).
