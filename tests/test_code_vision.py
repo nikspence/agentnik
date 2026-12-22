@@ -235,18 +235,66 @@ class CodeVisionTests(unittest.TestCase):
             self.assertEqual(block['image_url']['url'],'data:image/png;base64,'+base64.b64encode(png()).decode())
             self.assertNotIn(base64.b64encode(png()).decode(),json.dumps(events))
 
-    def test_code_reports_omitted_project_image_and_continues(self):
+    def test_code_sends_preview_of_oversized_project_image(self):
         from agentnik.code_limits import coding_limits
         with tempfile.TemporaryDirectory() as root:
             data=png()+b'x'*30000;Path(root,'image.png').write_bytes(data)
-            replies=[Wire(chat(calls=[call('view_image',{'path':'image.png'})],finish='tool_calls'),False),Wire(chat('I cannot inspect it.'),False)]
+            replies=[Wire(chat(calls=[call('view_image',{'path':'image.png'})],finish='tool_calls'),False),Wire(chat('I see a preview.'),False)]
             limits=coding_limits();limits['context_bytes']=12000;events=[];bodies=[]
             def send(c,url,body,timeout):bodies.append(copy.deepcopy(body));return replies.pop(0)
             with patch.object(core,'open_request',side_effect=send):CodingRun(dict(C,stream=False),root,'Inspect',limits=limits,vision_enabled=True).run(events.append)
             self.assertEqual(events[-1]['status'],'completed',events)
-            self.assertIn('1 image(s) were omitted because the coding run context limit',json.dumps(bodies[-1]))
-            self.assertNotIn(base64.b64encode(data).decode('ascii'),json.dumps(bodies[-1]))
-            self.assertTrue(any('Sending 0 image(s)' in event.get('text','') for event in events))
+            visual=bodies[-1]['messages'][-1]
+            self.assertIn('compressed preview',visual['content'][0]['text'])
+            url=visual['content'][1]['image_url']['url']
+            from agentnik.image_generation import image_bytes
+            self.assertEqual(image_bytes(base64.b64decode(url.split(',')[1]))[0],'image/png')
+            self.assertLess(len(json.dumps(visual)),12000)
+            self.assertEqual(Path(root,'image.png').read_bytes(),data)
+            self.assertTrue(any('Sending 1 image(s)' in event.get('text','') for event in events))
+
+    def test_detailed_jpeg_preview_fits_each_protocol(self):
+        import random
+        from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+        from PySide6.QtGui import QImage
+        from agentnik.code_vision import fit_project_images, image_message_size
+        pixels=random.Random(42).randbytes(1024*768*3)
+        original=QImage(pixels,1024,768,QImage.Format.Format_RGB888)
+        encoded=QByteArray();buffer=QBuffer(encoded);buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        self.assertTrue(original.save(buffer,'JPEG',95));buffer.close()
+        for protocol,native in [('chat',False),('chat',True),('responses',False),('messages',False)]:
+            with self.subTest(protocol=protocol,native=native):
+                images=[('zoom.jpg',bytes(encoded),'image/jpeg'),('small.png',png(),'image/png')]
+                self.assertTrue(fit_project_images(images,[0,1],protocol,native,48000))
+                preview=QImage.fromData(images[0][1])
+                self.assertFalse(preview.isNull())
+                self.assertLess(preview.width(),original.width())
+                self.assertAlmostEqual(preview.height(),preview.width()*3/4,delta=1)
+                self.assertEqual(images[1][1],png())
+                actual=len(json.dumps(image_message(images,protocol,native)))
+                self.assertEqual(image_message_size(images,protocol,native),actual)
+                self.assertLessEqual(actual,48000)
+
+    def test_new_project_image_replaces_older_pixels_when_context_is_tight(self):
+        from agentnik.code_limits import coding_limits
+        with tempfile.TemporaryDirectory() as root:
+            limits=coding_limits();limits['context_bytes']=12000;events=[];bodies=[];replies=[]
+            for name in ('first','second'):
+                Path(root,name+'.png').write_bytes(png()+name.encode()*1000)
+                replies.append(Wire(chat(calls=[call('view_image',{'path':name+'.png'})],finish='tool_calls'),False))
+            replies.append(Wire(chat('Done'),False))
+            def send(c,url,body,timeout):bodies.append(copy.deepcopy(body));return replies.pop(0)
+            with patch.object(core,'open_request',side_effect=send):
+                CodingRun(dict(C,stream=False),root,'Inspect',limits=limits,vision_enabled=True).run(events.append)
+            self.assertEqual(events[-1]['status'],'completed',events)
+            first,second=[base64.b64encode(Path(root,name+'.png').read_bytes()).decode() for name in ('first','second')]
+            self.assertIn(first,json.dumps(bodies[1]))
+            final=json.dumps(bodies[2])
+            self.assertNotIn(first,final)
+            self.assertIn('first.png',final)
+            self.assertIn(second,final)
+
+
     def test_protocol_shapes_and_path_boundaries(self):
         image=[('picture.png',png(),'image/png')]
         self.assertEqual(image_message(image,'responses')['content'][1]['type'],'input_image')

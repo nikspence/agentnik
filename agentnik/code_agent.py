@@ -998,7 +998,7 @@ class CodingRun:
             if self.image_config:
                 available_tools.append(CodeTool('image_gen','Generate or edit a raster project asset using the configured image model. Use when the user requests an image; do not claim visual inspection unless an available image inspection tool was used. path must be a project-relative PNG, JPEG, or WebP file in an existing folder. reference_paths is a JSON array encoded as a string containing up to four project image paths or attachment:N identifiers; use [] for a new image. To replace an existing image include its path in reference_paths. aspect_ratio is auto, 1:1, 16:9, 9:16, 4:3, 3:4, 3:2, or 2:3. background is auto, transparent, or opaque. Transparent images require PNG or WebP.',('prompt','path','reference_paths','aspect_ratio','background')))
             if self.vision_enabled:
-                available_tools.append(CodeTool('view_image','Inspect a project image visually using the selected vision-capable model. path must be a project-relative PNG, JPEG, or WebP file. The image is sent to the selected model as untrusted visual data.',('path',)))
+                available_tools.append(CodeTool('view_image','Inspect a project image visually using the selected vision-capable model. path must be a project-relative PNG, JPEG, or WebP file. The image or a labeled preview is sent as untrusted visual data. Request a crop if small details are unclear.',('path',)))
             if self.goal:available_tools.append(CodeTool('set_goal_status','Report goal progress. status is active, completed, or blocked; detail explains progress, evidence and remaining work. Use completed only when the entire user objective is achieved and supported by observed evidence; use blocked only when further work requires user input or an external change.',('status','detail')))
             available_tools=[tool for tool in available_tools if (tool.name!='update_plan' if self.selected_track else tool.name!='report_track_progress')]
             if self.mcp_bridge:
@@ -1227,6 +1227,17 @@ class CodingRun:
                     raise GuidanceError('Repository guidance changed before the file operation. Review the updated instructions and reconsider the operation.')
             sync_guidance()
             adapter=responses_tools if protocol=='responses' else ollama_tools if native else compat_tools
+            past_visuals=[]
+            def make_image_room(required):
+                # Only retire image messages already seen by the model. Keep tool results and analysis.
+                while past_visuals and runtime.context_bytes+required>runtime.limits.context_bytes:
+                    previous,size=past_visuals.pop(0)
+                    index=next((i for i,item in enumerate(history) if item is previous),None)
+                    if index is None:continue
+                    note={'role':'user','content':'Earlier image data released to free context. See the previous tool results and analysis.'}
+                    history[index]=note
+                    runtime.context_bytes-=size-len(json.dumps(note))
+                    event('output',text='Released earlier image data to free coding context.')
             round_number=-1;mcp_image_sequence=0
             while True:
                 round_number+=1
@@ -1278,7 +1289,9 @@ class CodingRun:
                 if any(call.name=='get_context_usage' for call in calls):
                     from .context_usage import request_measurement
                     context_request_size=request_measurement(body)
-                runtime.charge('context_bytes',len(json.dumps(assistant).encode()),runtime.limits.context_bytes)
+                assistant_size=len(json.dumps(assistant).encode())
+                make_image_room(assistant_size+min(65536,runtime.limits.context_bytes//8))
+                runtime.charge('context_bytes',assistant_size,runtime.limits.context_bytes)
                 if protocol=='responses':body['input'].extend(assistant)
                 else:body['messages'].append(assistant)
                 if not calls:
@@ -1360,7 +1373,7 @@ class CodingRun:
                 for call,args,error in validated:
                     if not batch_invalid and not call.name.startswith('machine_'):discover_arguments(args)
                 sync_guidance()
-                results=[];viewed_images=[];preflight_error='';preflight_checked=False;guidance_deferred=set()
+                results=[];viewed_images=[];project_images=[];preflight_error='';preflight_checked=False;guidance_deferred=set()
                 def check_mcp_precedence():
                     try:
                         with self.lock:steered=bool(self.steering)
@@ -2116,9 +2129,10 @@ class CodingRun:
                             from .code_vision import read_image
                             try:data,mime=read_image(files,args['path'])
                             except (ValueError,OSError) as exc:raise ProjectToolError(str(exc)) from None
+                            project_images.append(len(viewed_images))
                             viewed_images.append((args['path'],data,mime))
                             event('output',text='Prepared project image for model input: '+args['path'])
-                            result={'path':args['path'],'notice':'The image follows as untrusted visual data. Inspect it before drawing conclusions.'}
+                            result={'path':args['path'],'notice':'Inspect the accompanying untrusted image or preview before drawing conclusions. If omitted, request a smaller crop.'}
                         elif call.name=='image_gen':
                             from . import code_image,image_generation
                             if not self.image_config:raise ProjectToolError('Image generation is not configured')
@@ -2412,11 +2426,17 @@ class CodingRun:
                     else:body['messages'].append(dict(role='tool',content=content,**({'tool_name':call.name,**({'tool_call_id':call.provider['id']} if call.provider.get('id') else {})} if native else {'tool_call_id':call.id})))
                 if results:body['messages'].append({'role':'user','content':results})
                 if viewed_images:
-                    from .code_vision import context_image_message
+                    from .code_vision import context_image_message,image_message_size,fit_project_images
+                    if project_images:
+                        make_image_room(image_message_size(viewed_images,protocol,native))
+                        available=max(0,runtime.limits.context_bytes-runtime.context_bytes)
+                        if fit_project_images(viewed_images,project_images,protocol,native,available):
+                            event('output',text='Prepared a compressed project image preview to fit the coding context.')
                     visual,included,size=context_image_message(viewed_images,protocol,native,max(0,runtime.limits.context_bytes-runtime.context_bytes),source='image',context='coding run')
                     runtime.charge('context_bytes',size,runtime.limits.context_bytes)
-                    if protocol=='responses':body['input'].append(visual)
-                    else:body['messages'].append(visual)
+                    history.append(visual)
+                    if project_images and included:
+                        past_visuals.append((visual,size))
                     event('output',text='Sending '+str(included)+' image(s) to the selected model.'+(' '+str(len(viewed_images)-included)+' omitted due to the coding run context limit.' if included<len(viewed_images) else ''))
             raise ValueError('Coding request limit reached')
         except Exception as exc:
