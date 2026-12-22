@@ -20,6 +20,7 @@ import uuid
 from .coding import coding_messages, valid_coding_context
 from . import core,compat_tools,responses_tools,ollama_tools
 from .tools import Limits,Runtime,Registry,DEFINITIONS,ToolCall,ToolResult,Source,ResearchError,LimitError,AccessError
+from .code_artifacts import MAX_NOTES, MAX_NOTE_CHARS, NOTE_NAME_HELP
 from .code_limits import coding_limits,FULL_TEXT_BYTES,PATCH_FILE_BYTES
 from .mcp_fallback import mcp_fetch_fallback_urls,mcp_fetch_fallback_url
 from .mcp_bridge import CodeMCPBridge
@@ -143,6 +144,8 @@ FIELD_HELP={
     'right':'Exact local reference to compare against left, such as refs/remotes/origin/main.',
 }
 FIELD_OVERRIDES={
+    ('write_note','name'):NOTE_NAME_HELP,
+    ('write_note','text'):f'Complete note text, at most {MAX_NOTE_CHARS} characters including spaces and newlines.',
     ('run_shell','background'):'Use "false" for foreground or "true" to launch a managed background job.',
     ('shell_job','action'):'list, status, output, stop or kill',
     ('shell_job','job_id'):'Job ID returned by run_shell. Use an empty string for list.',
@@ -204,7 +207,7 @@ TOOLS=[CodeTool('list_skill_resources','List bounded relative resource paths for
        CodeTool('propose_memory','Propose saving or updating a project memory entry for user review. id is empty for new entries; provide title, text, source, and stale (true or false). Do not store secrets.',('id','title','text','source','stale')),
        CodeTool('list_notes','List names of saved working notes for this coding session.',()),
        CodeTool('read_note','Read one named working note.',('name',)),
-       CodeTool('write_note','Propose creating or replacing a concise named working note. Notes persist after user approval; do not store secrets.',('name','text')),
+       CodeTool('write_note',f'Propose creating or replacing a working note. Maximum {MAX_NOTE_CHARS} characters per note and {MAX_NOTES} notes per session. Summarize longer text or split it into separately named notes. Notes persist after user approval. Do not store secrets.',('name','text')),
        CodeTool('delete_note','Delete a named working note.',('name',)),
        CodeTool('read_artifact','Read a bounded character range of a tool output artifact from this run. offset is zero-based; length is 1–8000.',('id','offset','length')),
        CodeTool('search_artifact','Find literal text in a current-run artifact; returns up to 20 offsets and excerpts.',('id','query')),

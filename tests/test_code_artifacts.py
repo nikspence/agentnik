@@ -17,6 +17,47 @@ class CodingArtifacts(unittest.TestCase):
         with self.assertRaises(ValueError):store.read(item['id'],'0','8001')
         with self.assertRaises(ValueError):validate_notes({'x':'a'*4001})
 
+    def test_note_limits_and_name_guidance(self):
+        with self.assertRaisesRegex(ValueError,'80 characters.*ASCII'):
+            validate_notes({'bad/name':'text'})
+        with self.assertRaisesRegex(ValueError,'33 working notes.*32'):
+            validate_notes({str(i):'note' for i in range(33)})
+        with self.assertRaisesRegex(ValueError,'must be a string'):
+            validate_notes({'name':42})
+
+    def test_oversized_note_explains_limit_before_approval_and_allows_retry(self):
+        with tempfile.TemporaryDirectory() as root:
+            original={'decision':'old'}
+            run=CodingRun(dict(C,stream=False),root,'Save note',working_notes=original)
+            valid='x'*4000
+            replies=[Wire(chat(calls=[call('write_note',{'name':'decision','text':text},ident)],
+                               finish='tool_calls'),False)
+                     for ident,text in [('long',valid+'extra'),('retry',valid)]]
+            replies.append(Wire(chat('Done'),False))
+            bodies=[];events=[]
+            def request(c,url,body,timeout):
+                bodies.append(json.loads(json.dumps(body)))
+                return replies.pop(0)
+            def emit(event):
+                events.append(event)
+                if event['kind']=='operation_proposal':
+                    self.assertEqual(run.working_notes,original)
+                    run.decide(event['fingerprint'],True)
+            with patch('agentnik.core.open_request',side_effect=request):
+                run.run(emit)
+            self.assertEqual(events[-1]['status'],'completed',events[-1])
+            tool=next(t['function'] for t in bodies[0]['tools'] if t['function']['name']=='write_note')
+            self.assertIn('4000 characters',tool['description'])
+            self.assertIn('80 characters',tool['parameters']['properties']['name']['description'])
+            error=bodies[1]['messages'][-1]['content']
+            self.assertIn('4005 characters',error)
+            self.assertIn('maximum is 4000',error)
+            self.assertIn('at least 5',error)
+            self.assertTrue(any('4005 characters' in event.get('text','') for event in events))
+            self.assertNotIn(valid,json.dumps([e for e in events if e['kind']=='output']))
+            self.assertEqual(sum(e['kind']=='operation_proposal' for e in events),1)
+            self.assertEqual(run.working_notes,{'decision':valid})
+
     def test_mcp_artifacts_use_bounded_per_item_and_total_storage(self):
         with patch('agentnik.code_artifacts.MAX_ARTIFACT_CHARS',5),patch('agentnik.code_artifacts.MAX_MCP_ARTIFACT_CHARS',12),patch('agentnik.code_artifacts.MAX_ARTIFACT_TOTAL_CHARS',15):
             store=Artifacts();item=store.add('abcdefghij','mcp_result');self.assertEqual(store.read(item['id'],'3','4')['text'],'defg')
