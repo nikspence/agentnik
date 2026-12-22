@@ -1530,6 +1530,9 @@ class Window(QMainWindow):
         tab = self.tabs.widget(index)
         if isinstance(tab,(SessionTab,CodeTab,LegacyDecisionTab)):
             if tab.job: return error(self,self.tr('Cancel the running request and wait for it to finish before closing this tab.'))
+            if isinstance(tab,CodeTab):
+                if tab.shell_jobs.active() and not confirm(self,self.tr('Close this tab and stop its background shell jobs?')):return
+                tab.shell_jobs.close()
             tab.save_draft()
             tab._closed = True
         self.tabs.removeTab(index); tab.deleteLater(); self.stats()
@@ -1573,7 +1576,9 @@ class Window(QMainWindow):
             return error(self,str(exc))
         for i in reversed(range(self.tabs.count())):
             tab = self.tabs.widget(i)
-            if isinstance(tab,(SessionTab,CodeTab,LegacyDecisionTab)) and tab.session['id'] in ids: tab._closed = True; self.tabs.removeTab(i); tab.deleteLater()
+            if isinstance(tab,(SessionTab,CodeTab,LegacyDecisionTab)) and tab.session['id'] in ids:
+                if isinstance(tab,CodeTab):tab.shell_jobs.close()
+                tab._closed = True; self.tabs.removeTab(i); tab.deleteLater()
         self.refresh_history(); self.stats()
     def delete(self):
         item = self.history.currentItem()
@@ -1599,9 +1604,12 @@ class Window(QMainWindow):
         self.statusBar().showMessage(text+totals+(self.tr(' (known usage only)') if unknown else '')+'   ·   '+s['connection_name'])
     def closeEvent(self,event):
         running = [self.tabs.widget(i) for i in range(self.tabs.count()) if isinstance(self.tabs.widget(i),(SessionTab,CodeTab)) and self.tabs.widget(i).job]
-        if running and not confirm(self,self.tr('Requests are running. Close Agentnik and stop receiving responses?')): event.ignore(); return
+        if any(isinstance(self.tabs.widget(i),CodeTab) and self.tabs.widget(i).shell_jobs.active() for i in range(self.tabs.count())):
+            if not confirm(self,self.tr('Close Agentnik and stop running requests and background shell jobs?')):event.ignore();return
+        elif running and not confirm(self,self.tr('Requests are running. Close Agentnik and stop receiving responses?')): event.ignore(); return
         for i in range(self.tabs.count()):
             tab = self.tabs.widget(i)
+            if isinstance(tab,CodeTab):tab.shell_jobs.close()
             if isinstance(tab,(SessionTab,CodeTab,LegacyDecisionTab)): tab.cancel(); tab.save_draft(); tab._closed = True
         event.accept()
 

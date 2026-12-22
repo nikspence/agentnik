@@ -433,7 +433,11 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
                 proposal = event["proposal"]
                 if kind == "edit_proposal":
                     fields = ("cwd", "path", "diff")
+                elif proposal.get("operation") == "shell_job":
+                    fields = ("action", "job_id", "command")
                 elif proposal.get("operation") == "run_shell":
+                    if proposal.get("background"):
+                        write("BACKGROUND JOB: continues after this turn until it exits, times out or the session closes.")
                     write("This command runs as your account, inherits the terminal environment, "
                           "and is not confined to the project.")
                     fields = ("purpose", "test_format", "cwd", "shell", "command", "max_seconds", "max_output_bytes")
@@ -601,5 +605,8 @@ def drive_run(run, write=print, advice=None, checkpoint=None, *, run_input=None)
         return completed_result(outcome)
     finally:
         input_mode.close()
-        worker.stop()
+        # stop() signals cancellation to background jobs launched by this turn.
+        # A normal result can leave those jobs running for the next turn.
+        if not result or result.get("status") == "interrupted":
+            worker.stop()
         worker.join()

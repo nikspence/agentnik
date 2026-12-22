@@ -12,6 +12,7 @@ COMMANDS = (
     "/permissions", "/permissions require",
     "/permissions allow-all", "/skills", "/skills show", "/skills add", "/skills remove", "/skills resources", "/skills read",
     "/scope", "/scope project", "/scope machine",
+    "/jobs", "/jobs status", "/jobs output", "/jobs stop", "/jobs kill",
     "/trust", "/trust on", "/trust off",
     "/http", "/http auth", "/http off",
     "/context", "/context on", "/context off", "/context clear", "/context restore", "/attach", "/attachments", "/attachments clear",

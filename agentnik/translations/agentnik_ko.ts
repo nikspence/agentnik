@@ -51,6 +51,46 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>Shell jobs</source>
+            <translation>셸 작업</translation>
+        </message>
+        <message>
+            <source>Background shell jobs</source>
+            <translation>백그라운드 셸 작업</translation>
+        </message>
+        <message>
+            <source>Closing this Code tab stops its jobs. Output shows the latest 32,000 bytes.</source>
+            <translation>이 Code 탭을 닫으면 작업이 중지됩니다. 최근 32,000바이트의 출력이 표시됩니다.</translation>
+        </message>
+        <message>
+            <source>Stop</source>
+            <translation>중지</translation>
+        </message>
+        <message>
+            <source>Kill</source>
+            <translation>강제 종료</translation>
+        </message>
+        <message>
+            <source>No jobs in this session.</source>
+            <translation>이 세션에 작업이 없습니다.</translation>
+        </message>
+        <message>
+            <source>Exit code: {code}</source>
+            <translation>종료 코드: {code}</translation>
+        </message>
+        <message>
+            <source>Background shell job {job_id}
+Action: {action}
+Command: {command}</source>
+            <translation>백그라운드 셸 작업 {job_id}
+동작: {action}
+명령: {command}</translation>
+        </message>
+        <message>
+            <source>BACKGROUND JOB — continues after this turn until it exits, times out or the session closes.</source>
+            <translation>백그라운드 작업 — 이번 턴이 끝나도 작업 종료, 시간 초과 또는 세션 종료까지 계속 실행됩니다.</translation>
+        </message>
+        <message>
             <source>up to {seconds} seconds</source>
             <translation>최대 {seconds}초</translation>
         </message>
@@ -4721,6 +4761,14 @@ Enabling is configuration, not verification. Hosted search requires the official
     </context>
     <context>
         <name>Window</name>
+        <message>
+            <source>Close this tab and stop its background shell jobs?</source>
+            <translation>이 탭을 닫고 백그라운드 셸 작업을 중지할까요?</translation>
+        </message>
+        <message>
+            <source>Close Agentnik and stop running requests and background shell jobs?</source>
+            <translation>Agentnik을 닫고 실행 중인 요청과 백그라운드 셸 작업을 중지할까요?</translation>
+        </message>
         <message>
             <location filename="../ui.py" line="1016" />
             <source>☰ History</source>

@@ -317,6 +317,16 @@ def terminal_settings_arguments(command):
 
 
 def terminal_session(options, root, lease, images):
+    from .shell_jobs import ShellJobs
+    shell_jobs = ShellJobs()
+    try:
+        return _terminal_session(options, root, lease, images, shell_jobs)
+    finally:
+        shell_jobs.close()
+
+
+def _terminal_session(options, root, lease, images, shell_jobs):
+    from .code_terminal import terminal_text
     print(f"Agentnik Code preview · {str(root)!r}")
     print("Select a connection with /connection NAME, then enter a task. Type /help.")
     from .code_composer import COMPOSER_KEYS, TRANSCRIPT_KEYS, create_composer, interactive_run_input, transcript_pager
@@ -408,6 +418,7 @@ def terminal_session(options, root, lease, images):
             vision_enabled = memory_enabled = False
 
     def reset_session_state():
+        shell_jobs.clear()
         nonlocal context, context_model, context_route, use_context, last_goal_turn, web_enabled, vision_enabled, memory_enabled
         nonlocal mcp_selection, mcp_priority, show_thinking, skill_pins, require_approval, machine_scope, composer, trusted_root_identity
         trusted_root_identity = None
@@ -500,6 +511,7 @@ def terminal_session(options, root, lease, images):
                   "/mcp              List or select MCP servers for this session\n"
                   "/mcp priority [first|last|default]  Choose tool priority for this session\n"
                   "/permissions      Set project and shell approval for this session\n"
+                  "/jobs [ACTION ID] List session shell jobs or request status, output, stop or kill\n"
                   "/scope [MODE]     Show or set file scope for the next run (project or machine)\n"
                   "/trust [on|off]    Enable or disable trusted project tools for this session\n"
                   "/settings         Manage coding limits, TLS and desktop appearance\n"
@@ -716,6 +728,26 @@ def terminal_session(options, root, lease, images):
                       "This does not verify credentials or provider capabilities.")
                 print(run_settings_summary(connection, run_options, vision=vision_enabled,
                                            image_count=len(images.paths()), document_count=len(documents)))
+        elif command == "/jobs" or command.startswith("/jobs "):
+            parts = command.split()
+            try:
+                if len(parts) == 1 or parts[1:] == ["list"]:
+                    jobs = shell_jobs.list()
+                    if not jobs:
+                        print("No shell jobs in this session.")
+                elif len(parts) == 3:
+                    jobs = [shell_jobs.get(parts[2], parts[1])]
+                else:
+                    raise ValueError("Use /jobs or /jobs status|output|stop|kill ID")
+                for job in jobs:
+                    print(terminal_text(f"{job['job_id']} {job['status']} {job['elapsed_seconds']}s "
+                                        f"exit={job['exit_code']} {job['command']}"))
+                    if "output" in job:
+                        if job["truncated"]:
+                            print("[Earlier output omitted]")
+                        print(terminal_text(job["output"]))
+            except ValueError as exc:
+                print(terminal_text(str(exc)))
         elif command == "/status":
             print(f"Project: {str(root)!r} · Session: {session_id} · Connection: {connection_name or '(none)'!r}"
                   f" · Model: {model or '(connection default)'!r} · Web: {'on' if web_enabled else 'off'}"
@@ -742,6 +774,7 @@ def terminal_session(options, root, lease, images):
                     continue
                 trusted_root_identity = identity
                 if identity is None:
+                    shell_jobs.clear()
                     machine_scope = False
                     require_approval = True
             elif mode:
@@ -1254,7 +1287,7 @@ def terminal_session(options, root, lease, images):
                                 skills=list(skill_pins), skill_pins=skill_pins,
                                 **research_options)
                 run.configure_interaction(trusted_project=trusted_root_identity is not None, hardened_interaction=True,
-                                          trusted_root_identity=trusted_root_identity, http_target=http_target,
+                                          trusted_root_identity=trusted_root_identity, http_target=http_target, shell_jobs=shell_jobs,
                                           shell_without_approval=not require_approval,
                                           review_project_edits=require_approval, stream_activity=True,
                                           show_thinking=show_thinking, machine_scope=machine_scope)

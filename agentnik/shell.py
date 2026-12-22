@@ -75,7 +75,12 @@ def review_seconds(runtime, timeout_seconds):
     return 'unlimited' if math.isinf(remaining) else max(0, int(remaining))
 
 
-def execute(command,cwd,runtime,environment=None,program=None,*,timeout_seconds=DEFAULT_SECONDS):
+def clean_output(data):
+    text=_ANSI.sub('',data.decode('utf-8','replace'))
+    return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]','',text)
+
+
+def execute(command,cwd,runtime,environment=None,program=None,*,timeout_seconds=DEFAULT_SECONDS,background=None):
     """Execute with closed stdin, bounded captured output, and process-tree cleanup."""
     runtime.check();shell=program or shell_path()
     environment=snapshot_environment() if environment is None else dict(environment)
@@ -88,17 +93,29 @@ def execute(command,cwd,runtime,environment=None,program=None,*,timeout_seconds=
         def drain():
             try:
                 while True:
-                    chunk=process.stdout.read(4096)
+                    chunk=process.stdout.read1(4096)
                     if not chunk:break
+                    if background is not None:
+                        background.append(chunk)
+                        continue
                     room=max(0,MAX_OUTPUT-len(output));output.extend(chunk[:room])
                     if len(chunk)>room:truncated[0]=True
             finally:process.stdout.close()
         reader=threading.Thread(target=drain,daemon=True);reader.start()
         runtime.check();process.stdin.write(command.encode('utf-8')+b'\n');process.stdin.close()
         deadline=time.monotonic()+timeout_seconds if timeout_seconds else None
+        if background is not None:background.started()
+        stopping=None
         while process.poll() is None:
             # Cancellation and run/goal deadlines still apply to unlimited commands.
             runtime.check()
+            if background is not None and background.stop_requested.is_set():
+                if os.name=='nt' or background.force.is_set():raise InterruptedError()
+                if stopping is None:
+                    stopping=time.monotonic()+3
+                    try:os.killpg(process.pid,signal.SIGTERM)
+                    except ProcessLookupError:pass
+                elif time.monotonic()>=stopping:raise InterruptedError()
             if deadline is not None and time.monotonic()>=deadline:raise LimitError('Shell command time limit reached')
             runtime.cancel.wait(.05)
         code=process.returncode
@@ -114,6 +131,4 @@ def execute(command,cwd,runtime,environment=None,program=None,*,timeout_seconds=
         if reader:reader.join(timeout=3)
         elif process and process.stdout:process.stdout.close()
         if process and process.stdin and not process.stdin.closed:process.stdin.close()
-    text=output.decode('utf-8','replace');text=_ANSI.sub('',text)
-    text=re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]','',text)
-    return {'exit_code':code,'output':text,'truncated':truncated[0]}
+    return {'exit_code':code,'output':clean_output(output),'truncated':truncated[0]}

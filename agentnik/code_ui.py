@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QScrollArea,QApplication,QWidget,QDialog,QVBoxLayo
 from .repositories import RepositoryRegistry
 from .coding import context_text, plain
 from .code_agent import CodingRun,ProjectFiles
+from .shell_jobs import ShellJobs, JobError
 from .rich_text import InertMarkdownDocument
 from .research import scrub
 from . import decision_advice
@@ -320,6 +321,7 @@ class CodeTab(QWidget):
         preferences=QHBoxLayout();layout.addLayout(preferences);preferences.addWidget(self.use_context)
         self.goal_enabled=QCheckBox(self.tr('Pursue as goal'));self.goal_enabled.setToolTip(self.tr('Keep taking the next step until the objective is complete, blocked, stopped, or a run limit is reached.'));self.goal_enabled.setChecked(session.get('coding_last_run_goal',True) and session.get('coding_goal',{}).get('status') in ('active','limited','paused','blocked','interrupted','failed'));preferences.addWidget(self.goal_enabled)
         self.shell_auto=QCheckBox(self.tr('Run shell commands without approval'));self.shell_auto.setToolTip(self.tr('Shell and test commands run with your account permissions, including network access and files outside the project. This setting can be changed during a run.'));preferences.addWidget(self.shell_auto);self.shell_auto.toggled.connect(self.change_shell_approval)
+        self.shell_jobs=ShellJobs()
         self.trust_project=QCheckBox(self.tr('Trust project'))
         self.trusted_root_identity=None
         try:
@@ -351,6 +353,9 @@ class CodeTab(QWidget):
         self.file_scope.currentIndexChanged.connect(self.refresh_scope_controls);self.refresh_scope_controls()
         self.cancel_button=QPushButton(self.tr('Cancel'));self.cancel_button.setEnabled(False);self.cancel_button.clicked.connect(self.cancel);run_row.addWidget(self.cancel_button)
         self.pause_goal_button=QPushButton(self.tr('Pause goal'));self.pause_goal_button.setEnabled(False);self.pause_goal_button.clicked.connect(self.pause_goal);run_row.addWidget(self.pause_goal_button)
+        self.jobs_button=QPushButton(self.tr('Shell jobs'))
+        self.jobs_button.clicked.connect(self.show_shell_jobs)
+        run_row.addWidget(self.jobs_button)
         run_row.addWidget(self.sources_button);self.update_sources_button()
         self.approval_panel=QWidget();review=QVBoxLayout(self.approval_panel);layout.addWidget(self.approval_panel);self.approval_panel.hide()
         self.approval=QPlainTextEdit();self.approval.setReadOnly(True);self.approval.setPlaceholderText(self.tr('Command approval preview'));review.addWidget(self.approval)
@@ -548,6 +553,67 @@ class CodeTab(QWidget):
             self.job.set_shell_without_approval(enabled)
             self.record('output',self.tr('Shell commands without approval: {state}').format(state=self.tr('on') if self.job.shell_without_approval else self.tr('off')))
 
+    def show_shell_jobs(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle(self.tr('Background shell jobs'))
+        dialog.resize(720,460)
+        layout=QVBoxLayout(dialog)
+        layout.addWidget(QLabel(self.tr('Closing this Code tab stops its jobs. Output shows the latest 32,000 bytes.')))
+        selector=QComboBox()
+        selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        layout.addWidget(selector)
+        output=QPlainTextEdit()
+        output.setReadOnly(True)
+        layout.addWidget(output)
+        row=QHBoxLayout()
+        layout.addLayout(row)
+        stop=QPushButton(self.tr('Stop'))
+        kill=QPushButton(self.tr('Kill'))
+        close=QPushButton(self.tr('Close'))
+        for button in (stop,kill,close):row.addWidget(button)
+        close.setDefault(True)
+        stop.setAutoDefault(False)
+        kill.setAutoDefault(False)
+        close.clicked.connect(dialog.accept)
+
+        def refresh():
+            jobs=self.shell_jobs.list()
+            if not selector.view().isVisible():
+                selected=selector.currentData()
+                selector.blockSignals(True)
+                selector.clear()
+                for item in reversed(jobs):
+                    selector.addItem(item['job_id']+'  '+item['status']+'  '+item['command'],item['job_id'])
+                if selector.findData(selected)>=0:selector.setCurrentIndex(selector.findData(selected))
+                selector.blockSignals(False)
+            try:
+                job=self.shell_jobs.get(selector.currentData(),'output')
+            except JobError:
+                output.setPlainText(self.tr('No jobs in this session.'))
+                stop.setEnabled(False);kill.setEnabled(False)
+                return
+            stop.setEnabled(job['status'] in ('starting','running'))
+            kill.setEnabled(stop.isEnabled() or job['status']=='stopping')
+            text=job['output']
+            if job['exit_code'] is not None:text+='\n'+self.tr('Exit code: {code}').format(code=job['exit_code'])
+            if output.toPlainText()!=text.replace('\r\n','\n'):
+                output.setPlainText(text)
+                output.moveCursor(QTextCursor.MoveOperation.End)
+
+        def terminate(action):
+            try:self.shell_jobs.get(selector.currentData(),action)
+            except JobError:pass
+            refresh()
+
+        stop.clicked.connect(lambda:terminate('stop'))
+        kill.clicked.connect(lambda:terminate('kill'))
+        selector.currentIndexChanged.connect(refresh)
+        timer=QTimer(dialog)
+        timer.timeout.connect(refresh)
+        refresh();timer.start(1000)
+        try:dialog.exec()
+        finally:timer.stop();dialog.deleteLater()
+
     def change_project_trust(self,enabled):
         previous=self.trusted_root_identity
         try:
@@ -556,6 +622,9 @@ class CodeTab(QWidget):
             identity=project.root_identity if project else None
             self.store.set_code_trust(self.session['id'],project.root if project else root,identity)
             self.trusted_root_identity=identity
+            if not enabled:
+                self.shell_jobs.close()
+                self.shell_jobs=ShellJobs()
         except (OSError,ValueError,sqlite3.Error):
             self.trust_project.blockSignals(True)
             self.trust_project.setChecked(previous is not None)
@@ -1400,7 +1469,7 @@ class CodeTab(QWidget):
         if isinstance(run,CodingRun):
             self.session.pop('coding_resume_reviewed',None)
             run.configure_interaction(trusted_project=self.trust_project.isChecked(),hardened_interaction=True,
-                                      trusted_root_identity=self.trusted_root_identity,http_target=self.http_target,
+                                      trusted_root_identity=self.trusted_root_identity,http_target=self.http_target,shell_jobs=self.shell_jobs,
                                       review_project_edits=False, shell_without_approval=self.shell_auto.isChecked(),
                                       show_thinking=self.show_thinking.isChecked(),
                                       machine_scope=self.file_scope.currentData()=='machine',review_machine_edits=True)
@@ -1741,10 +1810,14 @@ class CodeTab(QWidget):
                 text=self.tr('PUSH GIT BRANCH\nProject: {cwd}\nRemote: {remote}\nHTTPS destination: {url}\nLocal branch: {local_branch}\nCommit to send: {commit}\nRemote reference: {target}\nPrevious remote commit: {previous}\n\nThe server will receive the commits and repository objects needed for this update. Only a new branch or a verified fast-forward is permitted.').format(**proposal)
             elif operation=='project_memory':
                 text=self.tr('PROJECT MEMORY PROPOSAL\nProject: {project}\nReview the complete proposed entry and previous value below.').format(project=proposal['cwd'])+'\n\n'+json.dumps({'previous':proposal['previous'],'proposed':proposal['entry']},ensure_ascii=False,indent=2)
+            elif operation=='shell_job':
+                text=self.tr('Background shell job {job_id}\nAction: {action}\nCommand: {command}').format(**proposal)
             elif operation=='run_shell':
                 seconds=proposal['max_seconds']
                 limit=self.tr('Unlimited') if seconds=='unlimited' else self.tr('up to {seconds} seconds').format(seconds=seconds)
                 text=self.tr('SHELL COMMAND\nWorking directory: {cwd}\nShell: {shell}\nTime limit: {limit}; output limit: {size} bytes.\nThe command runs with your account permissions, including network and access outside the project. It is not sandboxed.\nInherited environment variables: {environment}\n\nCommand:\n{command}').format(cwd=proposal['cwd'],shell=proposal['shell'],limit=limit,size=proposal['max_output_bytes'],environment=', '.join(proposal['environment_keys']),command=proposal['command'])
+                if proposal.get('background'):
+                    text=self.tr('BACKGROUND JOB — continues after this turn until it exits, times out or the session closes.')+'\n\n'+text
             else:
                 label=self.tr('DELETE FILE') if operation=='delete_file' else self.tr('CREATE DIRECTORY')
                 text=self.tr('{operation}\nProject: {project}\nPath: {path}\nSafety recommendation: Not checked.').format(operation=label,project=proposal['cwd'],path=proposal['path'])

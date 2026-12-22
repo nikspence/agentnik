@@ -51,6 +51,46 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>Shell jobs</source>
+            <translation>Shell 作业</translation>
+        </message>
+        <message>
+            <source>Background shell jobs</source>
+            <translation>后台 Shell 作业</translation>
+        </message>
+        <message>
+            <source>Closing this Code tab stops its jobs. Output shows the latest 32,000 bytes.</source>
+            <translation>关闭此 Code 标签页会停止其作业。输出显示最近的 32,000 字节。</translation>
+        </message>
+        <message>
+            <source>Stop</source>
+            <translation>停止</translation>
+        </message>
+        <message>
+            <source>Kill</source>
+            <translation>强制终止</translation>
+        </message>
+        <message>
+            <source>No jobs in this session.</source>
+            <translation>此会话暂无作业。</translation>
+        </message>
+        <message>
+            <source>Exit code: {code}</source>
+            <translation>退出代码：{code}</translation>
+        </message>
+        <message>
+            <source>Background shell job {job_id}
+Action: {action}
+Command: {command}</source>
+            <translation>后台 Shell 作业 {job_id}
+操作：{action}
+命令：{command}</translation>
+        </message>
+        <message>
+            <source>BACKGROUND JOB — continues after this turn until it exits, times out or the session closes.</source>
+            <translation>后台作业 — 本轮结束后将继续运行，直到作业结束、超时或会话关闭。</translation>
+        </message>
+        <message>
             <source>up to {seconds} seconds</source>
             <translation>最长{seconds}秒</translation>
         </message>
@@ -4673,6 +4713,14 @@ Enabling is configuration, not verification. Hosted search requires the official
     </context>
     <context>
         <name>Window</name>
+        <message>
+            <source>Close this tab and stop its background shell jobs?</source>
+            <translation>关闭此标签页并停止其后台 Shell 作业？</translation>
+        </message>
+        <message>
+            <source>Close Agentnik and stop running requests and background shell jobs?</source>
+            <translation>关闭 Agentnik 并停止正在运行的请求和后台 Shell 作业？</translation>
+        </message>
         <message>
             <location filename="../ui.py" line="1016" />
             <source>☰ History</source>

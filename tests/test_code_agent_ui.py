@@ -14,6 +14,59 @@ from test_compat_tools import chat
 from test_code_agent import C,call
 
 class CodingWorkspace(unittest.TestCase):
+    def test_background_shell_visible_after_turn_and_stopped_on_tab_close(self):
+        os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
+        from PySide6.QtWidgets import QApplication,QDialog,QComboBox,QPlainTextEdit
+        from agentnik.ui import Window
+        from agentnik.code_agent import CodingRun
+        from test_shell_jobs import WAIT
+
+        app=QApplication.instance() or QApplication([])
+        def wait_for(condition):
+            deadline=time.monotonic()+15
+            while not condition() and time.monotonic()<deadline:
+                app.processEvents()
+                time.sleep(.01)
+            self.assertTrue(condition())
+
+        with tempfile.TemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
+            root=Path(directory);project=root/'project';project.mkdir()
+            store=Store(root/'data');window=Window(store)
+            try:
+                session=window.repositories.session(window.repositories.put(project))
+                store.save(session);window.open_session(session)
+                tab=window.tabs.currentWidget();tab.trust_project.setChecked(True)
+                run=CodingRun(dict(C,stream=False),project,'Start job')
+                args=dict(path='.',command=WAIT,background='true')
+                replies=[Wire(chat(calls=[call('run_shell',args)],finish='tool_calls'),False),Wire(chat('Started'),False)]
+                with patch.object(core,'open_request',side_effect=replies):
+                    tab.launch(run,'Started')
+                    wait_for(lambda:bool(tab.pending_fingerprint))
+                    self.assertIn('BACKGROUND JOB',tab.approval.toPlainText())
+                    self.assertFalse(tab.shell_jobs.list())
+                    tab.decide(True)
+                    wait_for(lambda:tab.job is None)
+                jobs=tab.shell_jobs
+                key=jobs.list()[0]['job_id']
+                wait_for(lambda:'ready' in jobs.get(key,'output')['output'])
+                def inspect(dialog):
+                    self.assertEqual(dialog.findChild(QComboBox).currentData(),key)
+                    self.assertIn('ready',dialog.findChild(QPlainTextEdit).toPlainText())
+                with patch.object(QDialog,'exec',inspect):tab.show_shell_jobs()
+                with patch('agentnik.ui.confirm',side_effect=[False,True]):
+                    window.close_tab(window.tabs.indexOf(tab))
+                    self.assertTrue(jobs.active())
+                    window.close_tab(window.tabs.indexOf(tab))
+                    self.assertTrue(jobs.closed)
+                    wait_for(lambda:not jobs.active())
+                    self.assertEqual(jobs.get(key)['status'],'killed')
+            finally:
+                if 'run' in locals():
+                    run.shell_jobs.close()
+                    wait_for(lambda:not run.shell_jobs.active())
+                window.close();app.processEvents();store.db.close()
+
+
     def test_http_target_editor_keeps_credentials_only_for_the_same_origin(self):
         from PySide6.QtWidgets import QApplication,QDialog,QDialogButtonBox,QLineEdit
         from agentnik.code_http import HttpTarget

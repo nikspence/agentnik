@@ -51,6 +51,46 @@
     <context>
         <name>CodeTab</name>
         <message>
+            <source>Shell jobs</source>
+            <translation>Tareas de shell</translation>
+        </message>
+        <message>
+            <source>Background shell jobs</source>
+            <translation>Tareas de shell en segundo plano</translation>
+        </message>
+        <message>
+            <source>Closing this Code tab stops its jobs. Output shows the latest 32,000 bytes.</source>
+            <translation>Al cerrar esta pestaña de Code se detienen sus tareas. Se muestran los últimos 32,000 bytes.</translation>
+        </message>
+        <message>
+            <source>Stop</source>
+            <translation>Detener</translation>
+        </message>
+        <message>
+            <source>Kill</source>
+            <translation>Forzar cierre</translation>
+        </message>
+        <message>
+            <source>No jobs in this session.</source>
+            <translation>No hay tareas en esta sesión.</translation>
+        </message>
+        <message>
+            <source>Exit code: {code}</source>
+            <translation>Código de salida: {code}</translation>
+        </message>
+        <message>
+            <source>Background shell job {job_id}
+Action: {action}
+Command: {command}</source>
+            <translation>Tarea en segundo plano {job_id}
+Acción: {action}
+Comando: {command}</translation>
+        </message>
+        <message>
+            <source>BACKGROUND JOB — continues after this turn until it exits, times out or the session closes.</source>
+            <translation>TAREA EN SEGUNDO PLANO — continúa después de este turno hasta que termine, se agote el tiempo o se cierre la sesión.</translation>
+        </message>
+        <message>
             <source>up to {seconds} seconds</source>
             <translation>hasta {seconds} segundos</translation>
         </message>
@@ -4673,6 +4713,14 @@ Habilitar es configuración, no verificación. La búsqueda alojada requiere el 
     </context>
     <context>
         <name>Window</name>
+        <message>
+            <source>Close this tab and stop its background shell jobs?</source>
+            <translation>¿Cerrar esta pestaña y detener sus tareas en segundo plano?</translation>
+        </message>
+        <message>
+            <source>Close Agentnik and stop running requests and background shell jobs?</source>
+            <translation>¿Cerrar Agentnik y detener las solicitudes y tareas en segundo plano?</translation>
+        </message>
         <message>
             <location filename="../ui.py" line="1016" />
             <source>☰ History</source>

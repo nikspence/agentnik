@@ -3391,6 +3391,20 @@ class TerminalRunTests(unittest.TestCase):
             for text in ("No saved sessions", "No saved history", "No saved plan", "No saved goal"):
                 self.assertIn(text, output.getvalue())
 
+    def test_terminal_jobs_list_and_reject_foreign_ids(self):
+        from unittest.mock import Mock
+        from agentnik import cli
+        with TemporaryDirectory() as directory:
+            composer=Mock()
+            composer.prompt.side_effect=["/jobs", "/jobs kill 123", "/exit"]
+            with patch("sys.argv", ["agentnik","code",directory,"--data-dir",str(Path(directory)/"data")]), \
+                    patch("sys.stdin.isatty",return_value=True), \
+                    patch("agentnik.code_composer.create_composer",return_value=composer), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.main(),0)
+            self.assertIn("No shell jobs",output.getvalue())
+            self.assertIn("Unknown shell job",output.getvalue())
+
     def test_terminal_restores_and_revokes_project_trust(self):
         from unittest.mock import Mock
         from uuid import uuid4
