@@ -1534,7 +1534,8 @@ class TerminalRunTests(unittest.TestCase):
             self.assertNotIn("Parent-only fixture.", str(requests.call_args_list))
             followup = requests.call_args_list[1].args[2]["messages"]
             rejected = next(message for message in followup if message.get("tool_call_id") == "outside-parent")
-            self.assertIn("File operation unavailable", rejected["content"])
+            self.assertIn("project path restrictions", rejected["content"])
+            self.assertNotIn("another edit", rejected["content"])
             self.assertEqual(saved_session_metadata(data, parent), [])
             session, = saved_session_metadata(data, child)
             self.assertEqual(session["status"], "completed")

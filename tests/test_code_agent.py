@@ -16,6 +16,33 @@ def call(name,args,ident='call-1'):
     return {'id':ident,'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
 
 class ProjectBoundaries(unittest.TestCase):
+    def test_read_errors_do_not_authorize_writes_or_reveal_os_details(self):
+        from agentnik.project_tools import ProjectToolError
+        with tempfile.TemporaryDirectory() as directory:
+            files=ProjectFiles(directory)
+            path=Path(directory,'private.txt')
+            path.write_text('original',encoding='utf-8')
+            for error,reason in [(PermissionError('private detail'),'permissions'),
+                                 (OSError('private detail'),'still accessible')]:
+                with patch.object(Path,'open',side_effect=error),self.assertRaisesRegex(ProjectToolError,reason) as caught:
+                    files.read('private.txt')
+                self.assertNotIn('private detail',str(caught.exception))
+            self.assertEqual(files.observed,{})
+            with self.assertRaisesRegex(ValueError,'Read this file'):
+                files.proposal('private.txt','replacement')
+
+    def test_no_range_suggestion_above_range_file_limit(self):
+        from agentnik.code_limits import PATCH_FILE_BYTES
+        from agentnik.project_tools import ProjectToolError
+        with tempfile.TemporaryDirectory() as directory:
+            with Path(directory,'huge').open('wb') as stream:
+                stream.truncate(PATCH_FILE_BYTES+1)
+            for limit in (128_000,PATCH_FILE_BYTES):
+                with self.assertRaises(ProjectToolError) as caught:
+                    ProjectFiles(directory).read('huge',max_bytes=limit)
+                self.assertIn('10,000,001 bytes',str(caught.exception))
+                self.assertNotIn('Use read_file_range',str(caught.exception))
+
     def test_replaced_project_root_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory,'project')
@@ -98,6 +125,41 @@ class ProjectBoundaries(unittest.TestCase):
             with self.assertRaises(ValueError):files.read('binary')
 
 class ModelCoding(unittest.TestCase):
+    def test_read_failures_report_the_same_actionable_reason_to_model_and_activity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            (root/'large.txt').write_bytes(b'x\n'*354853)
+            (root/'binary').write_bytes(b'private-content\x00')
+            (root/'encoding').write_bytes(b'private-content\xff')
+            cases=[
+                ('large.txt',('709,706 bytes','128,000 bytes','read_file_range')),
+                ('missing.txt',('File not found','list_files','glob_files')),
+                ('.',('directory','list_files')),
+                ('binary',('Binary content','UTF-8')),
+                ('encoding',('not valid UTF-8',)),
+                ('.env',('project path restrictions',)),
+                ('../outside',('project path restrictions',)),
+            ]
+            calls=[call('read_file',{'path':path},str(index)) for index,(path,_) in enumerate(cases)]
+            recovery=call('read_file_range',{'path':'large.txt','start_line':'1','end_line':'2'},'range')
+            replies=[Wire(chat(calls=calls,finish='tool_calls'),False),
+                     Wire(chat(calls=[recovery],finish='tool_calls'),False),Wire(chat('Done'),False)]
+            events=[]
+            with patch.object(core,'open_request',side_effect=replies) as request:
+                CodingRun(dict(C,stream=False),directory,'Inspect fixtures').run(events.append)
+            self.assertEqual(events[-1]['status'],'completed')
+            results={m['tool_call_id']:json.loads(m['content']) for m in request.call_args.args[2]['messages'] if m['role']=='tool'}
+            activity=[e['text'] for e in events if e['kind']=='output']
+            for index,(path,expected) in enumerate(cases):
+                with self.subTest(path=path):
+                    message=results[str(index)]['error']
+                    for phrase in expected:self.assertIn(phrase,message)
+                    self.assertIn('Tool error detail: '+message,activity)
+                    self.assertNotIn('edit',message)
+                    self.assertNotIn('private-content',message)
+                    self.assertNotIn(directory,message)
+            self.assertEqual(results['range']['end_line'],2)
+
     def test_trust_does_not_transfer_to_a_replacement_project(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory,'project')

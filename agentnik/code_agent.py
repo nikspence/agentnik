@@ -20,7 +20,7 @@ import uuid
 from .coding import coding_messages, valid_coding_context
 from . import core,compat_tools,responses_tools,ollama_tools
 from .tools import Limits,Runtime,Registry,DEFINITIONS,ToolCall,ToolResult,Source,ResearchError,LimitError,AccessError
-from .code_limits import coding_limits,FULL_TEXT_BYTES
+from .code_limits import coding_limits,FULL_TEXT_BYTES,PATCH_FILE_BYTES
 from .mcp_fallback import mcp_fetch_fallback_urls,mcp_fetch_fallback_url
 from .mcp_bridge import CodeMCPBridge
 from .web import OrderedSearch,GoogleWeb,PublicWeb,FilteredPageError
@@ -222,7 +222,7 @@ TOOLS=[CodeTool('list_skill_resources','List bounded relative resource paths for
        CodeTool('read_file_range','Read numbered lines from a UTF-8 file up to 10 MB. start_line/end_line are inclusive positive decimal strings, at most 1000 lines and 64 KB per call. Read ranges authorize only exact patches to seen text, not full-file rewrites.',('path','start_line','end_line')),
        CodeTool('apply_patch','Replace one unique exact match in a current read. Example: first call read_file_range({"path":"app.py","start_line":"12","end_line":"12"}). If line 12 reads "count = 1", call apply_patch({"path":"app.py","old_text":"count = 1","new_text":"count = 2"}). Copy literal text, including any indentation or line endings you are replacing. This is not a unified diff. Search results, outlines, and shell output do not count as reads. After a successful patch, reuse verified ranges and the updated text. On a recovery error, inspect current_region or use next_call before proposing another edit.',('path','old_text','new_text')),
        CodeTool('run_tests','Propose a test command in project-relative working directory path; user approval is required unless the user enables shell commands without approval. format is auto, unittest, pytest, jest, or vitest. Returns bounded output and reported test counts/errors. Uses the same execution bounds as run_shell.',('path','command','format')),
-       CodeTool('read_file','Read the complete bounded UTF-8 project file. Read an existing file before write_file; use read_file_range for larger files or targeted patches.',('path',)),
+       CodeTool('read_file',f'Read a complete UTF-8 project file up to {FULL_TEXT_BYTES:,} bytes. Read an existing file before write_file; use read_file_range for larger files or targeted patches.',('path',)),
        CodeTool('search_file','Find literal text in a UTF-8 project file. For a patch, follow up with read_file_range or read_file; search results do not count as a read.',('path','query')),
        CodeTool('search_project','Search bounded project files under a relative directory for literal text. Results may be incomplete; read files before editing.',('path','query')),
        CodeTool('write_file','Write full UTF-8 content to one project file. Existing files must be read first; concurrent changes block the edit.',('path','content')),
@@ -294,11 +294,40 @@ class ProjectFiles:
         return target
 
     def read(self,relative,remember=True,max_bytes=FULL_TEXT_BYTES):
-        path=self.path(relative)
-        if not path.is_file() or path.stat().st_size>max_bytes:raise ValueError('File exceeds the read budget or is not a regular file')
-        with path.open('rb') as stream:raw=stream.read(max_bytes+1)
-        if len(raw)>max_bytes or b'\x00' in raw:raise ValueError('File is oversized or binary')
-        text=raw.decode('utf-8')
+        try:
+            try:path=self.path(relative)
+            except (ValueError,RuntimeError):
+                # Path resolution errors can contain private absolute paths.
+                raise ProjectToolError('Access denied by project path restrictions. Choose an allowed project-relative path.') from None
+            info=path.stat()
+            if stat.S_ISDIR(info.st_mode):raise IsADirectoryError
+            if not stat.S_ISREG(info.st_mode):
+                raise ProjectToolError('Cannot read this type of file. Choose a regular UTF-8 text file.')
+            if info.st_size>max_bytes:
+                message=f'File is {info.st_size:,} bytes. The read limit is {max_bytes:,} bytes.'
+                if info.st_size<=PATCH_FILE_BYTES:
+                    message+=' Use read_file_range with a small range of line numbers.'
+                else:
+                    if max_bytes<PATCH_FILE_BYTES:
+                        message+=f' This also exceeds the {PATCH_FILE_BYTES:,}-byte limit for range reads.'
+                    message+=' Request a smaller text excerpt.'
+                raise ProjectToolError(message)
+            with path.open('rb') as stream:raw=stream.read(max_bytes+1)
+        except (FileNotFoundError,NotADirectoryError):
+            raise ProjectToolError('File not found. Use list_files or glob_files to locate it in the project.') from None
+        except IsADirectoryError:
+            raise ProjectToolError('Path is a directory. Use list_files to see its contents.') from None
+        except PermissionError:
+            raise ProjectToolError('File cannot be read with the current permissions.') from None
+        except OSError:
+            raise ProjectToolError('Could not read the file. Check that it is still accessible in the project.') from None
+        if len(raw)>max_bytes:
+            raise ProjectToolError(f'File grew beyond the {max_bytes:,}-byte limit during the read. Check its current size.')
+        if b'\x00' in raw:
+            raise ProjectToolError('Binary content detected. Choose a UTF-8 text file.')
+        try:text=raw.decode('utf-8')
+        except UnicodeDecodeError:
+            raise ProjectToolError('File is not valid UTF-8. Request a UTF-8 copy of the text.') from None
         if remember:self.observed[str(path)]=hashlib.sha256(raw).hexdigest()
         return text
 
