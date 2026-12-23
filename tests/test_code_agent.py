@@ -593,6 +593,64 @@ class ModelCoding(unittest.TestCase):
             with patch.object(core,'open_request',side_effect=replies):run.run(events.append)
             self.assertEqual(events[-1]['status'],'failed');self.assertTrue(events[-1]['limited']);self.assertEqual(run.goal_status,'active')
 
+    def test_terminal_responses_failures_are_actionable_and_private(self):
+        cases=[
+            ({'type':'response.failed','response':{'error':{'code':'context_length_exceeded'}}},'context limit exceeded'),
+            ({'type':'response.incomplete','response':{'incomplete_details':{'reason':'max_output_tokens'}}},'Output token limit'),
+            ({'type':'error','code':'rate_limit_exceeded'},'rate limit'),
+            ({'type':'response.failed','response':{'output':None,'error':{'message':"This model's maximum context length is 100 private-detail"}}},'context limit exceeded'),
+            ({'type':'error','error':{'code':503}},'service error'),
+            ({'type':'response.failed','response':{'error':{'code':'private-detail'}}},'no recognized reason'),
+            ({'type':'response.incomplete','response':{'incomplete_details':{'reason':['private-detail']}}},'no recognized reason'),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for failure,expected in cases:
+                with self.subTest(expected=expected):
+                    failure['message']='private-detail'
+                    events=[]
+                    run=CodingRun(dict(C,protocol='responses',stream=True),directory,'Task')
+                    with patch.object(core,'open_request',return_value=Wire([failure])) as send:
+                        run.run(events.append)
+                    send.assert_called_once()
+                    self.assertEqual(events[-1]['status'],'failed')
+                    self.assertIn(expected,events[-1]['text'])
+                    self.assertNotIn('ResearchError',events[-1]['text'])
+                    self.assertNotIn('private-detail',json.dumps(events))
+                    self.assertIn('Last model request: input unknown, output unknown',events[-1]['usage'])
+
+    def test_incomplete_response_counts_last_usage_without_executing_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first=dict(function_call(arguments='{}'),name='get_plan')
+            last=dict(function_call('call-2','{}'),name='get_plan')
+            failed=dict(response([last],status='incomplete'),usage={'input_tokens':123,'output_tokens':0},
+                        incomplete_details={'reason':'max_output_tokens'})
+            for stream in (False,True):
+                with self.subTest(stream=stream):
+                    replies=[Wire(response([first]),False),
+                             Wire([{'type':'response.incomplete','response':failed}]) if stream else Wire(failed,False)]
+                    run=CodingRun(dict(C,protocol='responses',stream=stream),directory,'Task')
+                    events=[]
+                    with patch.object(core,'open_request',side_effect=replies) as send:run.run(events.append)
+                    self.assertEqual(send.call_count,2)
+                    self.assertEqual(sum(e.get('text','').startswith('Tool call: get_plan') for e in events),1)
+                    self.assertIn('Model response incomplete',events[-1]['text'])
+                    self.assertIn('2 request(s), input 133, output 4 tokens',events[-1]['usage'])
+                    self.assertIn('Last model request: input 123, output 0 tokens',events[-1]['usage'])
+
+    def test_http_rate_limit_keeps_previous_usage_separate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first=dict(function_call(arguments='{}'),name='get_plan')
+            replies=[Wire(response([first]),False),core.EndpointError(429,'private-detail')]
+            events=[]
+            run=CodingRun(dict(C,protocol='responses',stream=False),directory,'Task')
+            with patch.object(core,'open_request',side_effect=replies) as send:run.run(events.append)
+            self.assertEqual(send.call_count,2)
+            self.assertIn('HTTP 429',events[-1]['text'])
+            self.assertIn('rate limit',events[-1]['text'])
+            self.assertNotIn('private-detail',json.dumps(events))
+            self.assertIn('input 10 (known usage only)',events[-1]['usage'])
+            self.assertIn('Last model request: input unknown, output unknown',events[-1]['usage'])
+
     def test_model_protocol_failure_reports_safe_detail_without_provider_text(self):
         from agentnik.tools import ResearchError
         with tempfile.TemporaryDirectory() as directory:
@@ -601,10 +659,10 @@ class ModelCoding(unittest.TestCase):
             self.assertEqual(events[-1]['status'],'failed');self.assertIn('Malformed completion choices',events[-1]['text'])
             events=[];run=CodingRun(dict(C,stream=False,api_key='private-secret'),directory,'Task')
             with patch.object(core,'open_request',return_value=Wire(chat('Partial',finish='private-secret'),False)):run.run(events.append)
-            self.assertRegex(events[-1]['text'],r'ResearchError at compat_tools\.py:\d+');self.assertNotIn('private-secret',json.dumps(events))
+            self.assertRegex(events[-1]['text'],r'Model response error at compat_tools\.py:\d+');self.assertNotIn('private-secret',json.dumps(events))
             events=[];run=CodingRun(dict(C,stream=False,api_key='private-secret'),directory,'Task')
             with patch('agentnik.compat_tools.request',side_effect=ResearchError('provider private-secret detail')):run.run(events.append)
-            self.assertIn('ResearchError',events[-1]['text']);self.assertNotIn('private-secret',json.dumps(events))
+            self.assertIn('Model response error',events[-1]['text']);self.assertNotIn('private-secret',json.dumps(events))
 
     def test_responses_identity_conflict_reports_field_and_stage_without_values(self):
         with tempfile.TemporaryDirectory() as directory:

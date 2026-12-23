@@ -169,6 +169,9 @@ class Localization(unittest.TestCase):
                     self.assertIn('경량: 요청 1회',display);self.assertEqual(store.list_sessions()[0]['code_activity'][-1]['text'],usage)
                     current='Usage: Model: 1 request(s), input 3, output 0 tokens; Subagent: 2 request(s), input unknown, output unknown tokens'
                     localized=tab.activity_text({'kind':'usage','text':current});self.assertIn('모델: 요청 1회',localized);self.assertIn('하위 에이전트: 요청 2회',localized)
+                    latest=tab.activity_text({'kind':'usage','text':current+'\nLast model request: input 3, output 0 tokens'})
+                    self.assertTrue(latest.startswith(localized+'\n'))
+                    self.assertIn('3',latest.splitlines()[-1])
                     malformed='Usage: unexpected';self.assertEqual(tab.activity_text({'kind':'usage','text':malformed}),malformed)
                     run=CodingRun({'model':'test'},str(folder),'task');tab.job=run;tab.run_id=run.run_id
                     proposal={'cwd':str(folder),'path':'src/file.py','diff':'+exact text'}

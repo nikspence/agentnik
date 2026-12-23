@@ -1555,7 +1555,8 @@ class CodeTab(QWidget):
             if text=='Usage: no model requests':return self.tr('Usage: no model requests')
             if text.startswith('Usage: '):
                 parts=[]
-                for part in text[7:].split('; '):
+                totals,_,last=text[7:].partition('\n')
+                for part in totals.split('; '):
                     match=re.fullmatch(r'(Model|Subagent|Heavy|Light): (\d+) request\(s\), input (\d+(?:\.\d+)?|unknown)( \(known usage only\))?, output (\d+(?:\.\d+)?|unknown)( \(known usage only\))? tokens',part)
                     if not match:return text
                     role,count,incoming,in_partial,outgoing,out_partial=match.groups()
@@ -1563,7 +1564,13 @@ class CodeTab(QWidget):
                     outgoing=self.tr('unknown') if outgoing=='unknown' else outgoing
                     partial=self.tr(' (known usage only)')
                     parts.append(self.tr('{role}: {count} request(s), input {incoming}{in_partial}, output {outgoing}{out_partial} tokens').format(role=self.tr(role),count=count,incoming=incoming,in_partial=partial if in_partial else '',outgoing=outgoing,out_partial=partial if out_partial else ''))
-                return self.tr('Usage: {details}').format(details='; '.join(parts))
+                summary=self.tr('Usage: {details}').format(details='; '.join(parts))
+                if last:
+                    match=re.fullmatch(r'Last model request: input ([0-9.]+|unknown), output ([0-9.]+|unknown) tokens',last)
+                    if not match:return text
+                    incoming,outgoing=(self.tr('unknown') if value=='unknown' else value for value in match.groups())
+                    summary+='\n'+self.tr('Last model request: input {incoming}, output {outgoing} tokens').format(incoming=incoming,outgoing=outgoing)
+                return summary
         return text
 
     def activity_scrolled(self,*_):

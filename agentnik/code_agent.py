@@ -733,6 +733,7 @@ class CodingRun:
         self.shell_without_approval=False;self.shell_automatic_last=False;self.answer_steered=False
         self.steering=[];self.steering_inflight=[];self.steering_confirmed=[];self.steering_submitted=False;self.accepting_steering=True
         self.usage={role:self._empty_usage() for role in ('Model','Subagent')}
+        self.last_model_usage={}
         self.show_thinking=False
         self.stream_activity=False
         self.review_project_edits=False
@@ -749,17 +750,21 @@ class CodingRun:
 
     def usage_text(self):
         with self.lock:
-            groups=[('',{role:dict(values) for role,values in self.usage.items()})]
+            totals={role:dict(values) for role,values in self.usage.items()}
+            last=dict(self.last_model_usage)
         parts=[]
-        for label,group in groups:
-            for role,values in group.items():
-                if not values['requests']:continue
-                fields=[]
-                for name in ('input','output'):
-                    missing=values[name+'_missing'];count=values[name+'_tokens']
-                    fields.append(name+' '+(str(count) if missing<values['requests'] else 'unknown')+(' (known usage only)' if 0<missing<values['requests'] else ''))
-                parts.append((label+' ' if label else '')+role+': '+str(values['requests'])+' request(s), '+', '.join(fields)+' tokens')
-        return 'Usage: '+'; '.join(parts) if parts else 'Usage: no model requests'
+        for role,values in totals.items():
+            if not values['requests']:continue
+            fields=[]
+            for name in ('input','output'):
+                missing=values[name+'_missing'];count=values[name+'_tokens']
+                fields.append(name+' '+(str(count) if missing<values['requests'] else 'unknown')+(' (known usage only)' if 0<missing<values['requests'] else ''))
+            parts.append(role+': '+str(values['requests'])+' request(s), '+', '.join(fields)+' tokens')
+        if not parts:return 'Usage: no model requests'
+        summary='Usage: '+'; '.join(parts)
+        if totals['Model']['requests']:
+            summary+=f"\nLast model request: input {last.get('input_tokens','unknown')}, output {last.get('output_tokens','unknown')} tokens"
+        return summary
 
     def known_run_secrets(self):
         secrets=[self.connection.get('api_key','')]+[item.get('key','') for item in self.web_backends]
@@ -930,6 +935,7 @@ class CodingRun:
             totals=usage[role]
             with self.lock:
                 runtime.check();totals['requests']+=1;totals['input_missing']+=1;totals['output_missing']+=1
+                self.last_model_usage={}
             model_runtime=Runtime(self.cancel,replace(runtime.limits,request_seconds=self.limits['model_seconds']),self.run_id)
             model_runtime.started=runtime.started
             model_runtime.external_deadline=runtime.external_deadline
@@ -945,12 +951,17 @@ class CodingRun:
                     streamed=text
             try:
                 result=model_runtime.wait(lambda:adapter.request(connection,body,model_runtime,stream_activity,state,hosted=True,allow_functions=True) if hosted_search else adapter.request(connection,body,model_runtime,stream_activity,state))
-            finally:model_runtime.closed=True
-            metrics=state.get('metrics',{})
-            with self.lock:
-                for key in ('input_tokens','output_tokens'):
-                    value=metrics.get(key)
-                    if type(value) in (int,float) and math.isfinite(value) and 0<=value<=2**63-1:totals[key]+=value;totals[key.replace('tokens','missing')]-=1
+            finally:
+                model_runtime.closed=True
+                # A terminal failure can still report billable usage for this attempt.
+                metrics=state.get('metrics',{})
+                with self.lock:
+                    for key in ('input_tokens','output_tokens'):
+                        value=metrics.get(key)
+                        if type(value) in (int,float) and 0<=value<=2**63-1 and math.isfinite(value):
+                            self.last_model_usage[key]=value
+                            totals[key]+=value
+                            totals[key.replace('tokens','missing')]-=1
             response=state.get('text','');thinking=state.get('thinking','') if self.show_thinking else ''
             if isinstance(response,str) and response or isinstance(thinking,str) and thinking:
                 def bounded(value):
@@ -2450,17 +2461,26 @@ class CodingRun:
                 for message in pending_steering:emit({'run_id':self.run_id,'kind':'steering_undelivered','text':scrub(message,secrets)})
                 status=' HTTP '+str(exc.status) if isinstance(exc,core.EndpointError) else ' '+type(exc).__name__
                 known_google_error=isinstance(exc,ResearchError) and str(exc) in ('Google Search returned no recognizable results or requires a browser challenge','Google Search returned an unsupported response','Google Search blocked the request or requires a browser challenge')
+                guidance=''
                 known_model_error=isinstance(exc,ResearchError) and not research_action and str(exc) in MODEL_PROTOCOL_ERRORS
                 if isinstance(exc,responses_tools.ResponseIdentityError) and not research_action:
                     status='Responses '+exc.item_type+' item identity conflict: '+exc.field+' during '+exc.stage+' ('+exc.shapes[0]+' to '+exc.shapes[1]+')'
                     if exc.call_fields:status+='; '+', '.join(key+' '+exc.call_fields[key] for key in ('call_id','name','arguments'))
                     if exc.other_match:status+='; call_id matches another streamed item'
-                if isinstance(exc,ResearchError) and not isinstance(exc,LimitError) and not research_action and not known_model_error:
+                elif isinstance(exc,responses_tools.ResponseFailure) and not research_action:
+                    status='Model response '+exc.outcome
+                    guidance=exc.detail or 'The provider gave no recognized reason. Check the provider logs.'
+                    guidance+=' Review recent actions and background jobs before continuing.'
+                elif isinstance(exc,core.EndpointError) and not research_action:
+                    guidance=responses_tools.provider_failure_detail(exc.payload,exc.status)
+                elif isinstance(exc,ResearchError) and not isinstance(exc,LimitError) and not research_action and not known_model_error:
                     location=protocol_error_location(exc)
-                    if location and not isinstance(exc,responses_tools.ResponseIdentityError):status+=' at '+location
+                    status='Model response error'+(' at '+location if location else '')
                 detail=str(exc) if isinstance(exc,(LimitError,SkillChangedError,MovePartialError,DirectoryMoveError)) or known_google_error or known_model_error else status.strip()
                 if isinstance(exc,LimitError) and detail=='Research context bytes limit reached':detail='Code retained context bytes limit reached; increase it in Settings → Code and goal limits'
-                reason=('Web research' if research_action else 'Coding')+' stopped ('+detail+'). Project changes already applied are retained.'
+                reason=('Web research' if research_action else 'Coding')+' stopped ('+detail+').'
+                if guidance:reason+=' '+guidance
+                reason+=' Project changes already applied are retained.'
                 event('finished',status='failed',limited=isinstance(exc,LimitError),text=reason,usage=usage_text())
         finally:
             for bridge in self.mcp_bridges:bridge.close_from_worker()

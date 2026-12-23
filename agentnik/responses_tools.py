@@ -9,6 +9,55 @@ from . import core
 from .tools import LimitError,ResearchError,ToolCall,UncertainError
 
 
+def provider_failure_detail(data, status=None):
+    """Return fixed diagnostics only. Provider messages can contain prompts or credentials."""
+    if not isinstance(data, dict):
+        data = {}
+    response = data.get('response')
+    if not isinstance(response, dict):
+        response = data
+    incomplete = response.get('incomplete_details')
+    error = response.get('error') or data.get('error')
+    if not isinstance(error, dict):
+        error = data
+    candidates = (incomplete.get('reason') if isinstance(incomplete, dict) else None,
+                  error.get('code'), error.get('type'), data.get('code'), status)
+    codes = {str(value).lower() for value in candidates if type(value) in (str, int)}
+    # Some gateways put only a generic invalid_request_error code on context failures.
+    message = error.get('message')
+    prefix = message[:256].lower() if isinstance(message, str) else ''
+    if (codes & {'context_length_exceeded', 'context_window_exceeded', 'max_context_length_exceeded',
+                 'input_too_long', 'prompt_too_long'} or
+            prefix.startswith(("this model's maximum context length is ", 'maximum context length exceeded',
+                               'context length exceeded', 'prompt is too long:'))):
+        return 'Model context limit exceeded. Compact the coding context or reduce the input before continuing.'
+    if codes & {'max_output_tokens', 'max_tokens', 'length', 'output_token_limit_exceeded'}:
+        return 'Output token limit reached. Request a shorter answer or split the work into smaller steps.'
+    if codes & {'content_filter', 'content_policy_violation', 'safety'}:
+        return 'Provider content filter stopped the response. Review the request before continuing.'
+    if codes & {'insufficient_quota', 'billing_hard_limit_reached', '402'}:
+        return 'Provider quota exhausted. Check account credits and usage limits.'
+    if codes & {'rate_limit_exceeded', 'rate_limit_error', 'rate_limit', 'too_many_requests', '429'}:
+        return 'Provider rate limit reached. Wait for the limit to reset before continuing.'
+    if codes & {'invalid_api_key', 'authentication_error', '401', '403'}:
+        return 'Provider access denied. Check the selected connection and model permissions.'
+    if codes & {'server_error', 'internal_server_error', 'overloaded_error', 'service_unavailable',
+                'provider_error', '500', '502', '503', '504', '529'}:
+        return 'Provider service error. Check service availability before continuing.'
+    return ''
+
+
+class ResponseFailure(ResearchError):
+    """A failed or incomplete Responses request, with no raw provider fields."""
+    def __init__(self, data):
+        response = data.get('response')
+        status = response.get('status') if isinstance(response, dict) else data.get('status')
+        incomplete = data.get('type') == 'response.incomplete' or status == 'incomplete'
+        self.outcome = 'incomplete' if incomplete else 'failed'
+        self.detail = provider_failure_detail(data)
+        super().__init__('Provider response ended ' + self.outcome + '; restart explicitly')
+
+
 class ResponseIdentityError(ResearchError):
     """Conflicting locally classified identity fields; values remain private."""
     def __init__(self,field,stage,previous,item,item_type,call_fields=None,other_match=False):
@@ -170,8 +219,12 @@ class Accumulator:
         if not isinstance(data,dict): raise ResearchError('Malformed Responses event')
         typ=data.get('type','')
         response=data.get('response')
-        if not typ and 'output' in data: response=data
-        terminal=typ=='response.completed' or (not typ and isinstance(response,dict))
+        if not typ and ('output' in data or 'status' in data or 'error' in data): response=data
+        failed = (typ in ('response.failed','response.incomplete','error') or
+                  ((not typ or typ=='response.completed') and isinstance(response,dict) and
+                   (response.get('status') in ('failed','incomplete') or bool(response.get('error')))))
+        if failed and not isinstance(response,dict): response=data
+        terminal=not failed and (typ=='response.completed' or (not typ and isinstance(response,dict)))
         if terminal and (not isinstance(response,dict) or not isinstance(response.get('output'),list)):
             raise ResearchError('Completed Responses object missing output')
         if isinstance(response,dict):
@@ -179,7 +232,7 @@ class Accumulator:
             if isinstance(response.get('usage'),dict):
                 self.state['provider_usage']=core.merge_usage(self.state['provider_usage'],response['usage'])
                 self.state['metrics'].update({k:v for k,v in core.usage_metrics(dict(response,usage=self.state['provider_usage'])).items() if type(v) in (int,float) and math.isfinite(v) and v>=0})
-            if 'output' in response:
+            if 'output' in response and not (failed and response['output'] is None):
                 output=response['output']
                 if not isinstance(output,list) or len(output)>max(64,self.runtime.limits.calls): raise LimitError('Responses output item limit reached')
                 if terminal or output or not self.parts:
@@ -248,8 +301,8 @@ class Accumulator:
         elif typ.startswith('response.web_search_call.'):
             self.search(data.get('item_id',str(self.index(data))),typ.rsplit('.',1)[-1])
         self.refresh()
-        if typ in ('response.failed','response.incomplete','error'):
-            raise ResearchError('Provider response ended '+('failed' if typ=='error' else typ.rsplit('.',1)[-1])+'; restart explicitly')
+        if failed:
+            raise ResponseFailure(data)
         if typ=='response.completed' or (not typ and isinstance(response,dict)):
             if not isinstance(response,dict) or response.get('status')!='completed':
                 raise ResearchError('Responses request did not complete; restart explicitly')
