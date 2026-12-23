@@ -310,6 +310,34 @@ class AttachmentBox(QWidget):
         if event.mimeData().hasUrls(): event.acceptProposedAction()
     def dropEvent(self, event): self.add([u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()])
 
+class DraftAutosave(QTimer):
+    """Keep each tab's draft current, coalescing disk and sidebar work."""
+    def __init__(self, tab):
+        super().__init__(tab)
+        self.setSingleShot(True)
+        self.timeout.connect(self.persist)
+        tab.composer.textChanged.connect(self.changed)
+
+    def changed(self):
+        tab = self.parent()
+        if tab._closed or getattr(tab, 'loading', False):
+            return
+        tab.capture_draft_text()
+        # Checkpoint even during uninterrupted typing.
+        if not self.isActive():
+            self.deadline = time.monotonic() + 5
+        self.start(max(0, min(350, int((self.deadline - time.monotonic()) * 1000))))
+
+    def persist(self):
+        tab = self.parent()
+        if tab._closed:
+            return
+        tab.store.save(tab.session)
+        tab.window.update_history_row(tab.session)
+        if isinstance(tab, SessionTab):
+            tab.update_current_star()
+
+
 class Composer(QPlainTextEdit):
     send = Signal()
     attach = Signal(object)
@@ -573,7 +601,7 @@ class SessionTab(QWidget):
             self.composer.send.connect(self.submit); self.composer.attach.connect(self.attach_mime)
             self.documents = copy.deepcopy(session.get('draft_documents', []))
             self.document_row = QHBoxLayout(); layout.addLayout(self.document_row); self.refresh_documents()
-            self.composer.textChanged.connect(self.save_draft)
+            self.draft_timer = DraftAutosave(self)
             self.mcp_vision.toggled.connect(self.save_draft)
         else:
             split = QSplitter(Qt.Orientation.Horizontal); layout.addWidget(split,1)
@@ -900,8 +928,12 @@ class SessionTab(QWidget):
             self.loading = True; self.composer.setPlainText(payload['text']); self.attachments.set_paths(payload.get('images',[])); self.documents = copy.deepcopy(payload.get('documents',[])); self.refresh_documents(); self.loading = False; self.save_draft()
             self.composer.setFocus()
         else: self.restore(copy.deepcopy(payload)); self.state.setFocus()
+    def capture_draft_text(self):
+        self.session['draft'] = self.composer.toPlainText()
+
     def save_draft(self,*_):
         if self.loading: return
+        self.draft_timer.stop()
         self.session['connection'].update(model=self.model.currentText(),reasoning=self.reasoning.text(),stream=self.stream.isChecked())
         if self.session['mode'] == 'chat':
             options=self.session.get('research_options',{})
@@ -1517,9 +1549,35 @@ class Window(QMainWindow):
         self.history.clear(); needle = self.search.text().lower()
         for s in self.store.list_sessions():
             if needle not in (s['title']+' '+s['connection_name']).lower(): continue
-            stamp = datetime.datetime.fromtimestamp(s['updated']).strftime('%b %d · %H:%M')
-            item = QListWidgetItem(('⌘ ' if s['mode']=='code' else '◇ ' if s['mode']=='decision' else '○ ')+s['title']+'\n'+s['connection_name']+'\n'+stamp); item.setData(Qt.ItemDataRole.UserRole,s['id']); self.history.addItem(item)
+            item = QListWidgetItem(self.history_label(s, datetime.datetime.fromtimestamp(s['updated'])))
+            item.setData(Qt.ItemDataRole.UserRole,s['id'])
+            self.history.addItem(item)
             if s['id']==selected: self.history.setCurrentItem(item)
+
+    @staticmethod
+    def history_label(s, updated):
+        stamp = updated.strftime('%b %d · %H:%M')
+        return ('⌘ ' if s['mode']=='code' else '◇ ' if s['mode']=='decision' else '○ ')+s['title']+'\n'+s['connection_name']+'\n'+stamp
+
+    def update_history_row(self, session):
+        # Drafts and Code activity only change the timestamp and order of one session.
+        if self.search.text().lower() not in (session['title']+' '+session['connection_name']).lower():
+            return
+        label = self.history_label(session, datetime.datetime.now())
+        for row in range(self.history.count()):
+            item = self.history.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == session['id']:
+                if item.text() != label:
+                    item.setText(label)
+                if row:
+                    model = self.history.model()
+                    root = self.history.rootIndex()
+                    model.moveRow(root, row, root, 0)
+                return
+        item = QListWidgetItem(label)
+        item.setData(Qt.ItemDataRole.UserRole, session['id'])
+        self.history.insertItem(0, item)
+
     def session_updated(self):
         self.refresh_history()
         for i in range(self.tabs.count()):
@@ -1588,6 +1646,9 @@ class Window(QMainWindow):
             self.delete_ids([s['id'] for s in self.store.list_sessions()])
     def stats(self,*_):
         self.refresh_prompts()
+        self.update_status()
+
+    def update_status(self):
         tab = self.tabs.currentWidget()
         if not hasattr(self,'session_status'):
             self.session_status=QLabel(); self.session_status.setTextFormat(Qt.TextFormat.PlainText); self.statusBar().addPermanentWidget(self.session_status)

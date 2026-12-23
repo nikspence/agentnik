@@ -170,6 +170,55 @@ class Desktop(unittest.TestCase):
         cls.app=QApplication.instance() or QApplication([])
     def setUp(self):
         font=self.app.font(); font.setPointSize(9); self.app.setFont(font)
+    def test_composer_edits_coalesce_saves_and_only_move_the_edited_history_row(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from agentnik.storage import Store
+        from agentnik.ui import Window,SessionTab
+        with tempfile.TemporaryDirectory() as root, patch('agentnik.core.discover',return_value={}), patch('agentnik.core.environment_connections',return_value={}), patch.object(SessionTab,'load_models'):
+            store=Store(Path(root)/'data');window=Window(store)
+            try:
+                project=Path(root)/'project';project.mkdir()
+                code=window.repositories.session(window.repositories.put(project))
+                chat=store.new_session('chat','Example',{})
+                for session in (code,chat):
+                    store.save(session);window.open_session(session)
+                window.refresh_history();window.show();window.sidebar.show();self.app.processEvents()
+                for index in (0,1):
+                    window.tabs.setCurrentIndex(index);tab=window.tabs.currentWidget()
+                    window.history.setCurrentRow(0);selected=window.history.currentItem()
+                    self.app.processEvents()
+                    with patch.object(store,'save',wraps=store.save) as save, patch.object(store,'list_sessions',wraps=store.list_sessions) as sessions, patch.object(window,'refresh_prompts') as prompts:
+                        QTest.keyClicks(tab.composer,'a quick edit')
+                        for _ in range(5):QTest.keyClick(tab.composer,Qt.Key.Key_Backspace)
+                        self.assertEqual(tab.session['draft'],'a quick')
+                        save.assert_not_called()
+                        QTest.qWait(450)
+                        save.assert_called_once()
+                        sessions.assert_not_called();prompts.assert_not_called()
+                    self.assertEqual(window.history.item(0).data(Qt.ItemDataRole.UserRole),tab.session['id'])
+                    self.assertIs(window.history.currentItem(),selected)
+                    self.assertEqual(store.list_sessions()[0]['draft'],'a quick')
+                with patch.object(store,'list_sessions',wraps=store.list_sessions) as sessions, patch.object(window,'refresh_prompts') as prompts:
+                    QTest.keyClicks(tab.composer,' while running')
+                    window.tabs.widget(0).record('output','Background activity')
+                    self.assertEqual(window.history.item(0).data(Qt.ItemDataRole.UserRole),code['id'])
+                    QTest.qWait(450)
+                    self.assertEqual(window.history.item(0).data(Qt.ItemDataRole.UserRole),chat['id'])
+                    sessions.assert_not_called();prompts.assert_not_called()
+                window.search.setText('no matching history')
+                QTest.keyClicks(tab.composer,' change');QTest.qWait(450)
+                self.assertEqual(window.history.count(),0)
+                QTest.keyClicks(tab.composer,' now')
+                window.close_tab(window.tabs.indexOf(tab))
+                self.assertEqual(store.list_sessions()[0]['draft'],'a quick while running change now')
+                other=window.tabs.currentWidget()
+                QTest.keyClicks(other.composer,' pending')
+                window.delete_ids([other.session['id']]);QTest.qWait(450)
+                self.assertEqual([s['id'] for s in store.list_sessions()],[chat['id']])
+            finally:
+                window.close();self.app.processEvents();store.db.close()
+
     def test_copy_assistant_response_from_history_and_stream(self):
         from agentnik.storage import Store
         from agentnik.ui import Window,MessageBubble

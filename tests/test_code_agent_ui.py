@@ -313,6 +313,8 @@ class CodingWorkspace(unittest.TestCase):
                 ident=window.repositories.put(project);first=window.repositories.session(ident);second=window.repositories.session(ident);store.save(first);store.save(second)
                 window.open_session(first);first_tab=window.tabs.currentWidget();first_tab.composer.setPlainText('First draft')
                 window.open_session(second);second_tab=window.tabs.currentWidget();second_tab.composer.setPlainText('Second draft')
+                from PySide6.QtTest import QTest
+                QTest.qWait(450)
                 saved={row['id']:row for row in store.list_sessions()};self.assertEqual(saved[first['id']]['draft'],'First draft');self.assertEqual(saved[second['id']]['draft'],'Second draft')
                 window.close_tab(window.tabs.indexOf(first_tab))
                 with patch.object(core,'open_request') as request:window.open_session(saved[first['id']]);request.assert_not_called()
@@ -350,7 +352,9 @@ class CodingWorkspace(unittest.TestCase):
                 ident=window.repositories.put(project);session=window.repositories.session(ident);store.save(session)
                 with patch.object(store,'web_backend_specs',return_value=[{'key':'search-secret'}]):window.open_session(session)
                 tab=window.tabs.currentWidget();text='Use search-secret and mcp-secret';tab.composer.setPlainText(text)
-                self.assertEqual(tab.composer.toPlainText(),text);self.assertEqual(tab.composer.toPlainText(),text)
+                self.assertEqual(tab.composer.toPlainText(),text);self.assertEqual(session['draft'],'Use [redacted] and [redacted]')
+                from PySide6.QtTest import QTest
+                QTest.qWait(450)
                 saved=next(row for row in store.list_sessions() if row['id']==session['id']);self.assertEqual(saved['draft'],'Use [redacted] and [redacted]')
             finally:
                 with patch('agentnik.ui.confirm',return_value=True):window.close()

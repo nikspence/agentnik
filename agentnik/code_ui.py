@@ -283,7 +283,7 @@ class CodeTab(QWidget):
             session['draft']=(draft+'\n\n'+self.tr('Earlier unsent steering draft:')+'\n'+legacy_steering) if draft and draft!=legacy_steering else (draft or legacy_steering)
             self.store.save(session)
         self.composer=CodingComposer(session.get('draft',''));self.composer.setPlaceholderText(self.tr('Describe the coding task; repository files may be sent to the selected models'));self.composer.setMaximumHeight(90);composer_row.addWidget(self.composer,1)
-        from .ui import AttachmentBox
+        from .ui import AttachmentBox, DraftAutosave
         self.attachments=AttachmentBox(self.store);self.attachments.set_paths(session.get('draft_images',[]));layout.addWidget(self.attachments)
         self.documents=copy.deepcopy(session.get('draft_documents',[]))
         self.documents_button=QPushButton(self.tr('Documents…'));self.documents_button.clicked.connect(self.read_documents);self.attachments.controls.insertWidget(1,self.documents_button)
@@ -370,7 +370,7 @@ class CodeTab(QWidget):
         self.approve_mcp_run=QPushButton(self.tr('Allow this MCP server for this run'));self.approve_mcp_run.setToolTip(self.tr('Allow this server to perform future MCP operations, including writes and data access, without further prompts until this run ends.'));self.approve_mcp_run.hide();actions.addWidget(self.approve_mcp_run)
         self.approve.clicked.connect(lambda:self.decide(True));self.reject.clicked.connect(lambda:self.decide(False));self.approve_mcp_run.clicked.connect(lambda:self.decide(True,'mcp_server_run'))
         self.diff=QPlainTextEdit();self.diff.setReadOnly(True);self.diff.setPlaceholderText(self.tr('Review the complete proposed file diff before approving'));review.addWidget(self.diff)
-        self.composer.textChanged.connect(self.save_draft)
+        self.draft_timer=DraftAutosave(self)
 
     def refresh_plan(self):
         plan=self.session.get('coding_plan');self.plan_list.clear()
@@ -1482,8 +1482,13 @@ class CodeTab(QWidget):
         self.update_prompt_history_buttons()
         self.store.save(self.session)
 
+    def capture_draft_text(self):
+        self.session['draft']=scrub(self.composer.toPlainText(),self.draft_secrets())
+
     def save_draft(self):
-        self.session['draft']=scrub(self.composer.toPlainText(),self.draft_secrets());self.session['draft_images']=list(self.attachments.paths);self.session['draft_documents']=copy.deepcopy(self.documents);self.store.save(self.session);self.updated.emit()
+        self.draft_timer.stop()
+        self.capture_draft_text()
+        self.session['draft_images']=list(self.attachments.paths);self.session['draft_documents']=copy.deepcopy(self.documents);self.store.save(self.session);self.updated.emit()
 
     def read_documents(self):
         from .document_ui import DocumentReader
@@ -1579,6 +1584,12 @@ class CodeTab(QWidget):
         except ValueError:return
         self.record('output',scrub(text,secrets)+' (run '+run_id[:8]+')')
 
+    def save_activity(self):
+        self.store.save(self.session)
+        self.window.update_history_row(self.session)
+        if self.window.tabs.currentWidget() is self:
+            self.window.update_status()
+
     def record_entries(self,entries):
         self._activity_revision+=1;revision=self._activity_revision
         scroll=self.activity.verticalScrollBar();position=scroll.value();following=self._activity_initial_follow or position==scroll.maximum()
@@ -1605,7 +1616,7 @@ class CodeTab(QWidget):
                     previous=scroll.value();scroll.setValue(previous+delta)
                     if scroll.value()==previous:break
             QTimer.singleShot(0,restore_anchor)
-        self.store.save(self.session);self.updated.emit()
+        self.save_activity()
 
 
     def receive(self,event):
@@ -1626,12 +1637,12 @@ class CodeTab(QWidget):
                 if not selected:return
                 progress=validate_progress(event.get('progress'));projected_plan(selected,progress)
             except (ValueError,TypeError):return
-            self.session['track_progress']=progress;self.store.save(self.session);self.updated.emit();return
+            self.session['track_progress']=progress;self.save_activity();return
         if kind=='working_notes':
             from .code_artifacts import validate_notes
             try:notes=validate_notes(event.get('notes'))
             except (ValueError,TypeError):return
-            self.session['coding_working_notes']=notes;self.store.save(self.session);self.updated.emit();return
+            self.session['coding_working_notes']=notes;self.save_activity();return
         if kind=='subagent_tools_unsupported':
             role=event.get('role')
             if role!='model' or not isinstance(self.job,CodingRun):return
@@ -1662,7 +1673,7 @@ class CodeTab(QWidget):
             elif (prior['status']=='queued' and value['status'] in ('running','failed','cancelled')) or (prior['status']=='running' and value['status'] in ('completed','failed','cancelled')) or (prior['status']=='cancelled' and value['status']=='cancelled'):
                 prior.update(value)
             else:return
-            self.refresh_subagents();self.store.save(self.session);self.updated.emit();return
+            self.refresh_subagents();self.save_activity();return
         if kind=='skill_revision':
             revision=event.get('skill',{})
             if not isinstance(revision,dict) or set(revision)!={'id','source','sha256'}:return
@@ -1672,11 +1683,11 @@ class CodeTab(QWidget):
             revisions.append(dict(revision))
             history=self.session.get('coding_skill_history',[])
             if history and history[-1]['run_id']==self.run_id:history[-1]['skills'].append(dict(revision))
-            self.store.save(self.session);self.updated.emit();return
+            self.save_activity();return
         if kind=='plan':
             try:plan=validate_plan(event.get('plan'))
             except ValueError:return
-            self.session['coding_plan']=plan;self.refresh_plan();self.store.save(self.session);self.updated.emit();return
+            self.session['coding_plan']=plan;self.refresh_plan();self.save_activity();return
         elif kind=='source':
             source=event.get('source',{})
             try:
