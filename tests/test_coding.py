@@ -71,9 +71,12 @@ class PromptHistory(unittest.TestCase):
                 tab.history_down.click();self.assertEqual(tab.composer.toPlainText(),'unsent draft')
                 tab.history_up.click();tab.history_up.click();self.assertEqual(tab.composer.toPlainText(),'edited first')
                 tab.history_down.click();tab.history_down.click()
+                # Closing must flush a pending autosave before the session is read back.
+                window.close_tab(window.tabs.indexOf(tab))
                 saved=next(row for row in store.list_sessions() if row['id']==session['id'])
                 self.assertEqual(saved['coding_prompt_history'],['first\nsecond line','second prompt'])
-                window.close_tab(window.tabs.indexOf(tab));window.open_session(saved);app.processEvents();tab=window.tabs.currentWidget()
+                self.assertEqual(saved['draft'],'unsent draft')
+                window.open_session(saved);app.processEvents();tab=window.tabs.currentWidget()
                 self.assertEqual(tab.composer.toPlainText(),'unsent draft');tab.history_up.click();self.assertEqual(tab.composer.toPlainText(),'second prompt')
                 self.assertEqual(tab.attachments.paths,[image]);self.assertEqual(tab.documents[0]['text'],'Example document')
                 self.assertFalse(hasattr(tab,'simulate'))
