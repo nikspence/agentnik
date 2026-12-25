@@ -1,5 +1,6 @@
 """Offline coding context compaction and pre-run behavior."""
 import copy
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -68,6 +69,147 @@ class CodingCompactionTests(unittest.TestCase):
                 self.assertFalse(window.tabs.currentWidget().vision_enabled.isChecked())
             finally:
                 window.close();self.app.processEvents();store.db.close()
+
+    def test_active_window_preserves_newest_round_and_task(self):
+        from agentnik.code_agent import CodingRun
+        from test_routing import Wire, response, message, function_call
+        from test_code_agent import call
+        from test_compat_tools import chat, msg
+        for protocol in ('ollama','chat','messages','responses'):
+            for enabled in (True,False):
+                with self.subTest(protocol=protocol,enabled=enabled),tempfile.TemporaryDirectory() as root:
+                    Path(root,'previous.txt').write_text('obsolete-data-'*900)
+                    Path(root,'latest.txt').write_text('latest-data')
+                    c=dict(CONNECTION,protocol=protocol,context_limit=20000)
+                    if protocol=='ollama':c.update(protocol='chat',url='http://localhost:11434')
+                    events=[];bodies=[]
+                    def send(connection,url,body,timeout):
+                        bodies.append(copy.deepcopy(body))
+                        n=len(bodies);ident='tool-'+str(n)
+                        args={'path':'previous.txt' if n==1 else 'latest.txt'}
+                        if protocol=='responses':
+                            item=dict(function_call(ident,json.dumps(args)),name='read_file')
+                            payload=response([item] if n<3 else [message('Done')])
+                            payload['usage']['input_tokens']=15000
+                        elif protocol=='messages':
+                            item={'type':'tool_use','id':ident,'name':'read_file','input':args}
+                            payload=msg([item],'tool_use') if n<3 else msg([{'type':'text','text':'Done'}])
+                            payload['usage']['input_tokens']=15000
+                        elif protocol=='ollama':
+                            item={'function':{'name':'read_file','arguments':args}}
+                            payload={'message':{'role':'assistant','content':'','tool_calls':[item]} if n<3 else {'role':'assistant','content':'Done'},'prompt_eval_count':15000,'done':True}
+                        else:
+                            payload=chat(calls=[call('read_file',args,ident)],finish='tool_calls') if n<3 else chat('Done')
+                            payload['usage']['prompt_tokens']=15000
+                        return Wire(payload,False)
+                    run=CodingRun(c,root,'Keep my objective')
+                    run.auto_compact=enabled
+                    with patch.object(core,'open_request',side_effect=send):run.run(events.append)
+                    self.assertEqual(events[-1]['status'],'completed',events[-1])
+                    self.assertEqual(len(bodies),3)
+                    self.assertIn('obsolete-data',json.dumps(bodies[1]))
+                    final=json.dumps(bodies[-1])
+                    self.assertEqual('obsolete-data' in final,not enabled)
+                    self.assertEqual('Earlier rounds compacted locally' in final,enabled)
+                    self.assertIn('Keep my objective',final)
+                    self.assertIn('latest-data',final)
+                    self.assertIn('previous.txt',final)
+                    if enabled and protocol!='ollama':
+                        self.assertNotIn('tool-1',final)
+                        self.assertIn('tool-2',final)
+
+    def test_failed_run_replaces_old_context_and_resumes_after_reopen(self):
+        from agentnik.ui import Window
+        from test_routing import Wire
+        from test_code_agent import call
+        from test_compat_tools import chat
+        with tempfile.TemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
+            root=Path(directory);project=root/'project';project.mkdir();store=Store(root/'data')
+            store.config['connections']={'Gateway':dict(CONNECTION,context_limit=262144)}
+            window=Window(store)
+            def settle(tab):
+                deadline=time.monotonic()+5
+                while tab.job and time.monotonic()<deadline:self.app.processEvents();time.sleep(.005)
+                self.assertIsNone(tab.job)
+            try:
+                session=window.repositories.session(window.repositories.put(project))
+                session['coding_context']={'task':'Old','answer':'obsolete answer'}
+                session['coding_compaction']=coding_snapshot(session['coding_context'],'obsolete summary')
+                store.save(session);window.open_session(session);tab=window.tabs.currentWidget()
+                tab.roles['heavy'][0].setCurrentIndex(tab.roles['heavy'][0].findData('Gateway'))
+                tab.composer.setPlainText('New task')
+                edit=call('write_file',{'path':'checkpoint.txt','content':'private tool payload'})
+                with patch.object(core,'open_request',side_effect=[Wire(chat('Progress made',calls=[edit],finish='tool_calls'),False),core.EndpointError(500,'private error')]) as endpoint:
+                    tab.start_coding();settle(tab)
+                    self.assertEqual(endpoint.call_count,2)
+                saved=store.list_sessions()[0]
+                self.assertEqual(saved['code_state'],'failed')
+                self.assertNotIn('coding_compaction',saved)
+                self.assertEqual(saved['coding_context']['task'],'New task')
+                evidence=saved['coding_context']['answer']
+                self.assertIn('checkpoint.txt',evidence)
+                self.assertIn('Progress made',evidence)
+                self.assertNotIn('private tool payload',evidence)
+                self.assertNotIn('private error',evidence)
+                window.close_tab(window.tabs.indexOf(tab));window.open_session(saved);tab=window.tabs.currentWidget()
+                self.assertTrue(tab.continue_button.isEnabled())
+                with patch.object(core,'open_request',return_value=Wire(chat('Done'),False)) as endpoint:
+                    tab.continue_button.click();settle(tab)
+                    sent=json.dumps(endpoint.call_args.args[2]['messages'])
+                    self.assertIn('checkpoint.txt',sent)
+                    self.assertNotIn('obsolete summary',sent)
+                    self.assertEqual(tab.session['coding_context']['answer'],'Done')
+                    self.assertIn('checkpoint.txt',tab.previous_context()['answer'])
+            finally:window.close();self.app.processEvents();store.db.close()
+
+    def test_recover_activity_requires_review_and_preserves_machine_scope(self):
+        from agentnik.ui import Window
+        from PySide6.QtWidgets import QDialog,QPushButton
+        with tempfile.TemporaryDirectory() as directory,patch.object(core,'discover',return_value={}),patch.object(core,'environment_connections',return_value={}):
+            root=Path(directory);project=root/'project';project.mkdir();store=Store(root/'data')
+            window=Window(store)
+            try:
+                session=window.repositories.session(window.repositories.put(project))
+                session.update(code_state='failed',coding_prompt_history=['Verify training'],
+                               coding_file_scope='machine',coding_context={'task':'old','answer':'stale'},
+                               code_activity=[{'kind':kind,'text':text} for kind,text in [
+                                   ('started','Old'),('output','Applied project edit: earlier.txt'),
+                                   ('started','New'),('output','Applied project patch: latest.py\nsecret diff'),
+                                   ('output','Tool call: run_shell private arguments'),
+                                   ('output','Background shell job 123: running'),('finished','HTTP 500')]])
+                store.save(session);window.open_session(session);tab=window.tabs.currentWidget()
+                def review(dialog):
+                    dialog.findChild(QPushButton,'recoverCodingProgress').click()
+                    self.assertEqual(session['coding_context']['answer'],'stale')
+                    next(b for b in dialog.findChildren(QPushButton) if b.text()=='Save context').click()
+                with patch.object(QDialog,'exec',review):tab.edit_coding_context()
+                saved=store.list_sessions()[0]
+                self.assertEqual(saved['coding_context_file_scope'],'machine')
+                self.assertFalse(tab.can_use_previous_context())
+                self.assertFalse(tab.can_continue())
+                answer=saved['coding_context']['answer']
+                self.assertIn('latest.py',answer);self.assertIn('job 123',answer)
+                for value in ('earlier.txt','secret diff','private arguments'):self.assertNotIn(value,answer)
+            finally:window.close();self.app.processEvents();store.db.close()
+
+    def test_byte_trigger_preserves_steering_and_independent_budgets(self):
+        from agentnik.code_progress import RunWindow, RunProgress
+        from agentnik.tools import Runtime,Limits
+        task={'role':'user','content':'task'}
+        steering={'role':'user','content':'new direction'}
+        history=[task];window=RunWindow(task,0)
+        runtime=Runtime(limits=Limits(context_bytes=12000))
+        runtime.requests=5;runtime.calls=4;runtime.context_bytes=9500
+        window.start_round(history,8000,None)
+        history.extend([{'role':'assistant','content':'a'*7900},steering])
+        window.steering.append(steering)
+        window.start_round(history,500,None)
+        history.append({'role':'assistant','content':'latest'})
+        self.assertTrue(window.compact({},history,runtime,RunProgress(),[]))
+        self.assertIs(history[0],task);self.assertIs(history[-2],steering)
+        self.assertEqual(history[-1]['content'],'latest')
+        self.assertGreater(runtime.context_bytes,1500);self.assertLess(runtime.context_bytes,9500)
+        self.assertEqual((runtime.calls,runtime.requests),(4,5))
 
     def test_compaction_scales_with_model_and_run_budget(self):
         from agentnik.context_compaction import should_compact_coding

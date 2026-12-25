@@ -238,6 +238,8 @@ def validate_session(value, ident=None):
             snapshot=data['coding_compaction'];require(isinstance(snapshot,dict) and set(snapshot)=={'digest','summary'})
             require(isinstance(snapshot['digest'],str) and len(snapshot['digest'])==64 and all(c in '0123456789abcdef' for c in snapshot['digest']))
             require(isinstance(snapshot['summary'],str) and 0<len(snapshot['summary'].strip())<=2048)
+        if 'coding_progress' in data:
+            require(isinstance(data['coding_progress'],str) and len(data['coding_progress'])<=20000)
         if 'coding_context' in data:
             require(valid_coding_context(data['coding_context']))
         if 'coding_resume' in data:

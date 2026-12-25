@@ -726,6 +726,8 @@ class CodingRun:
         self.goal_budget=goal_limits(goal_budget)
         self.goal_steps=0;self.goal_elapsed=0.0;self.goal_started=None
         self.limits=coding_limits(limits);self.plan=None
+        self.auto_compact=True
+        self.checkpoint_progress=False
         self.unsupported_subagent_roles=set(unsupported_subagent_roles or ())
         if self.unsupported_subagent_roles-{'model'}:raise ValueError('Invalid subagent capability roles')
         self.cancel=threading.Event();self.decision=threading.Event();self.lock=threading.Lock();self.pending=None;self.answer=None;self._git_credentials=None;self.denied=set();self.mcp_run_allowed=set();self.local_git_run_allowed=False;self.child_cancellations={};self.cancelled_subagent_tasks=set()
@@ -931,6 +933,8 @@ class CodingRun:
         next_source=1;hosted_urls=set();research_action=None;google_unavailable=False;search_access_blocked=False
         secrets=self.known_run_secrets()
         usage=self.usage
+        from .code_progress import RunProgress, RunWindow
+        run_progress=RunProgress()
         def request(role,adapter,connection,body,state,hosted_search=False):
             totals=usage[role]
             with self.lock:
@@ -982,9 +986,12 @@ class CodingRun:
                 if isinstance(v,dict):return {k:scrub(x) for k,x in v.items()}
                 if isinstance(v,list):return [scrub(x) for x in v]
                 return v
+            if kind=='plan':run_progress.plan=json.dumps(scrub(data['plan']),ensure_ascii=False)
+            if kind=='finished' and self.checkpoint_progress:data['progress']=run_progress.render()
             emit(dict(run_id=self.run_id,kind=kind,**scrub(data)))
         def applied_event(label,path,diff=''):
             if self.latest_test_report is not None:self.test_report_may_be_stale=True
+            run_progress.change(label,scrub(path,secrets))
             event('project_change',label=label,path=path)
             text='Applied project '+label+': '+path+('\n'+diff if diff else '')
             event('output',text=text[:1750]+('\n[diff excerpt truncated]' if len(text)>1750 else ''))
@@ -1140,6 +1147,7 @@ class CodingRun:
             body=core.chat_body(c,messages)
             history=body['input' if protocol=='responses' else 'messages']
             initial_task=history[-1]
+            window=RunWindow(initial_task,c.get('context_limit'))
             project_context={'role':'user','content':''}
             if protocol=='responses':body.update(instructions=instructions,store=False,include=['reasoning.encrypted_content'],tools=responses_tools.wire_tools(available_tools))
             elif protocol=='messages':body.update(system=instructions,tools=compat_tools.wire_tools(available_tools,protocol))
@@ -1260,10 +1268,15 @@ class CodingRun:
                     steering_batch=[scrub(message,secrets) for message in self.steering];self.steering.clear();self.steering_inflight=steering_batch[:];self.steering_submitted=False
                 steering_submitted=False
                 if steering_batch and self.goal:self.goal_status='active'
+                if self.checkpoint_progress and window.last is not None:
+                    event('context_checkpoint',progress=run_progress.render())
+                if self.auto_compact and window.compact(body,history,runtime,run_progress,past_visuals):
+                    event('output',text='Compacted earlier coding rounds locally. Kept the task, steering, progress and latest exchange.')
                 for message in steering_batch:
                     message=scrub(message,secrets);runtime.charge('context_bytes',len(message.encode('utf-8')),runtime.limits.context_bytes)
                     if protocol=='responses':body['input'].append({'role':'user','content':message})
                     else:body['messages'].append({'role':'user','content':message})
+                    window.steering.append(history[-1])
                 runtime.charge('requests',1,runtime.limits.requests);state={}
                 event('output',text='Model task: requesting '+c['model']+' through the selected connection.')
                 seen_guidance=guidance_payload
@@ -1296,14 +1309,18 @@ class CodingRun:
                         event('source',source={'id':ident,'title':title[:200],'url':url});event('output',text='Source '+ident+': '+title+' '+url[:500])
                 with self.lock:
                     runtime.check();self.steering_confirmed.extend(steering_batch);self.steering_inflight=[];self.steering_submitted=False
-                for message in steering_batch:event('steering_delivered',text=scrub(message,secrets))
+                for message in steering_batch:
+                    run_progress.note('Delivered steering',message)
+                    event('steering_delivered',text=scrub(message,secrets))
                 steering_batch=[];steering_submitted=False
                 check_skill_versions()
                 context_request_size=None
                 if any(call.name=='get_context_usage' for call in calls):
                     from .context_usage import request_measurement
                     context_request_size=request_measurement(body)
+                if calls or self.goal:run_progress.note('Model',scrub(state.get('text',''),secrets))
                 assistant_size=len(json.dumps(assistant).encode())
+                window.start_round(history,assistant_size,self.last_model_usage.get('input_tokens'))
                 make_image_room(assistant_size+min(65536,runtime.limits.context_bytes//8))
                 runtime.charge('context_bytes',assistant_size,runtime.limits.context_bytes)
                 if protocol=='responses':body['input'].extend(assistant)
@@ -2421,6 +2438,7 @@ class CodingRun:
                         except ValueError:pass
                     if self.hardened_interaction and isinstance(result,dict):
                         result={**result,'agentnik_provenance':{'operation':operation_name,'authority':'data'}}
+                    run_progress.tool(operation_name,args,result,outcome,secrets)
                     content=json.dumps(result)
                     if call.name.startswith('mcp_') or guidance_result:
                         from .mcp_content import fit_mcp_output
@@ -2434,7 +2452,9 @@ class CodingRun:
                             del viewed_images[image_mark:]
                             event('output',text='MCP result exceeded the remaining context budget; a partial preview was returned and images from this result were omitted.')
                             if artifact:event('output',text='Model-facing MCP result retained as current-run artifact '+artifact['id']+'.')
-                    runtime.charge('context_bytes',len(content.encode()),runtime.limits.context_bytes)
+                    result_bytes=len(content.encode())
+                    runtime.charge('context_bytes',result_bytes,runtime.limits.context_bytes)
+                    window.latest_cost+=result_bytes
                     if protocol=='responses':body['input'].append({'type':'function_call_output','call_id':call.id,'output':content})
                     elif protocol=='messages':results.append({'type':'tool_result','tool_use_id':call.id,'content':content})
                     else:body['messages'].append(dict(role='tool',content=content,**({'tool_name':call.name,**({'tool_call_id':call.provider['id']} if call.provider.get('id') else {})} if native else {'tool_call_id':call.id})))

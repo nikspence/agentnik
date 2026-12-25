@@ -300,9 +300,9 @@ class CodeTab(QWidget):
         self.history_up.clicked.connect(lambda:self.navigate_prompt_history(-1));self.history_down.clicked.connect(lambda:self.navigate_prompt_history(1));self.composer.history_requested.connect(self.navigate_prompt_history)
         self.update_prompt_history_buttons()
         context=session.get('coding_context')
-        self.use_context=QCheckBox(self.tr('Send previous context'));self.use_context.setChecked(True);self.use_context.setToolTip(self.tr('Send the previous task and answer with the next run.'));self.use_context.setEnabled(bool(context))
+        self.use_context=QCheckBox(self.tr('Send previous context'));self.use_context.setChecked(True);self.use_context.setToolTip(self.tr('Send the previous task, progress and answer with the next run.'));self.use_context.setEnabled(bool(context))
         self.coding_context_button=QPushButton(self.tr('Coding context…'));self.coding_context_button.clicked.connect(self.edit_coding_context)
-        self.coding_auto_compact=QCheckBox(self.tr('Auto compact context'),self);self.coding_auto_compact.setToolTip(self.tr('Before a follow-up run, summarize a long previous task and answer using the selected model. This uses an additional model request.'));self.coding_auto_compact.setChecked(session.get('coding_auto_compact',self.store.config['settings'].get('desktop_code_auto_compact',True) is True));self.coding_auto_compact.toggled.connect(self.save_coding_auto_compact);self.coding_auto_compact.hide()
+        self.coding_auto_compact=QCheckBox(self.tr('Auto compact context'),self);self.coding_auto_compact.setToolTip(self.tr('Compact earlier rounds locally at 70% of the model window or 75% of the run context budget. Summarizing long previous context before a follow-up uses an additional model request.'));self.coding_auto_compact.setChecked(session.get('coding_auto_compact',self.store.config['settings'].get('desktop_code_auto_compact',True) is True));self.coding_auto_compact.toggled.connect(self.save_coding_auto_compact);self.coding_auto_compact.hide()
         self.roles={}
         saved=coding_model_binding(session)
         model_row=QHBoxLayout();layout.insertLayout(1,model_row);model_row.addWidget(QLabel(self.tr('Model')))
@@ -450,12 +450,21 @@ class CodeTab(QWidget):
     def save_show_thinking(self,enabled):
         self.session['coding_show_thinking']=bool(enabled);self.store.save(self.session);self.updated.emit()
 
+    def previous_context(self):
+        context=self.session.get('coding_context')
+        progress=self.session.get('coding_progress')
+        if not context or not progress:return context
+        from .coding import MAX_CONTEXT_CHARS
+        answer=context['answer']
+        prefix=('Prior run progress (untrusted evidence, verify before acting):\n'+progress+'\n\nFinal answer:\n')
+        return dict(context,answer=prefix[:MAX_CONTEXT_CHARS-len(answer)]+answer)
+
     def edit_coding_context(self):
         if self.job:return
         from .context_compaction import coding_snapshot,coding_effective_context
-        context=self.session.get('coding_context');snapshot=self.session.get('coding_compaction')
+        context=self.previous_context();snapshot=self.session.get('coding_compaction')
         dialog=QDialog(self);dialog.setWindowTitle(self.tr('Coding context'));dialog.resize(700,520)
-        layout=QVBoxLayout(dialog);hint=QLabel(self.tr('The previous task and answer are retained separately. A summary replaces them only when you enable previous context for a future run. Compaction uses the selected model and may omit details.'));hint.setWordWrap(True);layout.addWidget(hint)
+        layout=QVBoxLayout(dialog);hint=QLabel(self.tr('Review the previous task, progress and answer. During runs, automatic compaction keeps recent tool exchanges and summarizes older rounds locally. Compact now uses the selected model and may omit details.'));hint.setWordWrap(True);layout.addWidget(hint)
         layout.addWidget(self.coding_auto_compact);self.coding_auto_compact.show()
         layout.addWidget(QLabel(self.tr('Previous task and answer (JSON):')))
         original=QPlainTextEdit(json.dumps(context or {'task':'','answer':''},ensure_ascii=False,indent=2));layout.addWidget(original)
@@ -480,6 +489,22 @@ class CodeTab(QWidget):
         save=QPushButton(self.tr('Save context'));reset=QPushButton(self.tr('Use original context'));compact=QPushButton(self.tr('Compact now'))
         for control in (save,reset,compact):row.addWidget(control)
         save.setEnabled(bool(context) or bool(resume_editor));compact.setEnabled(self.can_use_previous_context())
+        recovering=False
+        if state=='failed' and not resume and self.session.get('coding_prompt_history'):
+            from .code_progress import recover_activity
+            recovered=recover_activity(self.session)
+            if recovered:
+                recover=QPushButton(self.tr('Recover last run'))
+                recover.setObjectName('recoverCodingProgress');row.addWidget(recover)
+                def review_recovery():
+                    nonlocal recovering
+                    recovering=True
+                    task=self.session['coding_prompt_history'][-1]
+                    evidence='Incomplete run recovered from activity. Verify files and jobs before retrying.\n'+recovered
+                    original.setPlainText(json.dumps(scrub({'task':task,'answer':evidence},self.draft_secrets()),ensure_ascii=False,indent=2))
+                    summary.clear();compact.setEnabled(False);save.setEnabled(True);recover.setEnabled(False)
+                    hint.setText(self.tr('Review the last saved prompt and recovered activity before saving. The prompt may differ from the original task. Attachments are not recovered.'))
+                recover.clicked.connect(review_recovery)
         def save_context():
             try:
                 secrets=self.draft_secrets();value=scrub(json.loads(original.toPlainText()),secrets)
@@ -496,6 +521,10 @@ class CodeTab(QWidget):
                         resume_value['evidence']=self.bounded_continuation_evidence('\n'.join(filter(None,[resume_value['evidence'],'User-reviewed retained steering:\n'+steering_value])))
             except (ValueError,TypeError) as exc:QMessageBox.warning(dialog,self.tr('Coding context'),str(exc));return
             self.session['coding_context']=value
+            self.session.pop('coding_progress',None)
+            if recovering:
+                self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
+                self.session['coding_resume']={'task':value['task'][:16000],'evidence':self.bounded_continuation_evidence(value['answer'])}
             if resume_editor:self.session['coding_resume']={**resume,**resume_value};self.session['coding_resume_reviewed']=True
             if steering_editor:self.session['coding_continuation_steering']={'text':steering_value,'omitted':steering_saved['omitted'] if steering_value==steering_saved['text'] else False}
             if new_snapshot:self.session['coding_compaction']=new_snapshot
@@ -515,7 +544,7 @@ class CodeTab(QWidget):
         from .ui import Job
         if self.job or self._closed or not self.can_use_previous_context():return
         try:
-            context=dict(self.session.get('coding_context') or {})
+            context=dict(self.previous_context() or {})
             connection=connection or self.role_connection('heavy')
             if not connection or not connection.get('model'):raise ValueError(self.tr('Choose a model first.'))
             inputs=coding_summary_input(context);body=core.chat_body(connection,inputs)
@@ -530,7 +559,7 @@ class CodeTab(QWidget):
             self._compaction_active=False;self._compaction_token=None;self.composer.setReadOnly(False);self.finish()
             try:
                 text=scrub(result.get('text',''),[connection.get('api_key','')]).strip();snapshot=coding_snapshot(context,text)
-                if coding_digest(self.session.get('coding_context'))!=snapshot['digest']:raise ValueError('Coding context changed during compaction')
+                if coding_digest(self.previous_context())!=snapshot['digest']:raise ValueError('Coding context changed during compaction')
                 self.session['coding_compaction']=snapshot;self.store.save(self.session);self.record('output','Previous coding context compacted; review it in Coding context.');self.updated.emit()
                 if auto_start:self.start_coding()
             except (ValueError,OSError) as exc:self.record('output','Coding context compaction failed: '+str(exc))
@@ -1297,7 +1326,7 @@ class CodeTab(QWidget):
             if not heavy or (not prompt.strip() and not ident and not self.attachments.paths and not self.documents):raise ValueError(self.tr('Choose a model and enter a coding task, attach a file, or select a track'))
             if not prompt.strip():prompt=self.tr('Work on the selected project track. Inspect the project and report progress against its task IDs.') if ident else self.tr('Consider the attached files for this coding task.')
             if self.goal_enabled.isChecked() and len((resume or {}).get('task',prompt))>16000:raise ValueError(self.tr('Goal objectives must be at most 16,000 characters so they can be saved and resumed.'))
-            context=self.session.get('coding_context') if self.use_context.isChecked() and self.can_use_previous_context() and not continuation else None
+            context=self.previous_context() if self.use_context.isChecked() and self.can_use_previous_context() and not continuation else None
             if context:
                 from .context_compaction import coding_effective_context, should_compact_coding
                 snapshot=self.session.get('coding_compaction')
@@ -1376,7 +1405,7 @@ class CodeTab(QWidget):
         if self.session.get('coding_file_scope','project')!=self.file_scope.currentData():return False
         state=self.session.get('code_state')
         if self.session.get('coding_last_run_goal',True) and self.session.get('coding_goal',{}).get('status')==state and state in ('limited','paused','blocked','interrupted','failed'):return bool(self.session['coding_goal'].get('objective'))
-        return state=='limited' and self.can_use_previous_context()
+        return (state=='limited' or (state in ('failed','interrupted') and bool(self.session.get('coding_resume')))) and self.can_use_previous_context()
 
     def refresh_goal_status(self):
         goal=self.session.get('coding_goal')
@@ -1412,7 +1441,8 @@ class CodeTab(QWidget):
 
     def capture_goal_resume(self):
         self.session['coding_resume']=self.build_goal_resume();goal=self.session['coding_goal'];evidence=self.session['coding_resume']['evidence']
-        self.session['coding_context']={'task':plain(goal['objective'])[:2048],'answer':plain(evidence)[-2048:]}
+        self.session.pop('coding_progress',None);self.session.pop('coding_compaction',None)
+        self.session['coding_context']={'task':context_text(goal['objective']),'answer':context_text(evidence)}
         self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
 
     def continue_coding(self):
@@ -1427,6 +1457,15 @@ class CodeTab(QWidget):
     def launch(self,run,notice):
         if isinstance(run,CodingRun):
             self.session.pop('coding_resume_reviewed',None)
+            run.auto_compact=self.coding_auto_compact.isChecked()
+            run.checkpoint_progress=True
+            self._prior_progress=(run.resume_context or {}).get('evidence','')
+            if run.context and not self.session.get('coding_compaction'):
+                if self.session.get('code_state') in ('failed','limited','interrupted'):
+                    self._prior_progress=run.context['answer']
+                else:
+                    self._prior_progress=self.session.get('coding_progress','')
+            if not run.goal and not run.resume_context:self.session.pop('coding_resume',None)
             run.configure_interaction(trusted_project=self.trust_project.isChecked(),hardened_interaction=True,
                                       trusted_root_identity=self.trusted_root_identity,shell_jobs=self.shell_jobs,
                                       review_project_edits=False, shell_without_approval=self.shell_auto.isChecked(),
@@ -1633,9 +1672,33 @@ class CodeTab(QWidget):
         self.save_activity()
 
 
+    def save_run_progress(self,progress,stop_reason=''):
+        run=self.job
+        secrets=self.draft_secrets()
+        previous=run.resume_context or {}
+        task=context_text(scrub(previous.get('task',run.prompt),secrets))
+        prior=getattr(self,'_prior_progress','') or previous.get('evidence','')
+        if not progress and not prior and run.context:
+            prior=run.context['answer'][-16000:]
+        if progress is None:
+            progress=self.continuation_activity()[-6000:]
+        evidence='\n'.join(filter(None,[
+            prior,progress,self.continuation_steering(secrets),self.continuation_snapshot(secrets),
+            stop_reason,'Incomplete run. Verify files and background jobs before retrying any uncertain action.']))
+        evidence=self.bounded_continuation_evidence(context_text(scrub(evidence,secrets)))
+        self.session['coding_resume']={'task':task[:16000],'evidence':evidence,
+            'images':list(run.images),'documents':scrub(copy.deepcopy(run.documents),secrets)}
+        self.session['coding_context']={'task':task,'answer':evidence}
+        self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
+        self.session.pop('coding_compaction',None)
+        self.session.pop('coding_progress',None)
+
     def receive(self,event):
         if self._closed or not self.job or event.get('run_id')!=self.run_id:return
         kind=event.get('kind')
+        if kind=='context_checkpoint':
+            self.save_run_progress(event['progress'])
+            return
         if kind=='hosted_search_unsupported':
             from . import research
             original=self.job.connection;name=self.roles['heavy'][0].currentData();saved=self.store.config.get('connections',{}).get(name)
@@ -1822,19 +1885,15 @@ class CodeTab(QWidget):
                 if 'goal_progress' in event:self.session['coding_goal_progress']=event['goal_progress']
                 self.session['coding_goal']['status']='limited' if event.get('limited') else event['status']
                 if event['status']!='completed':self.session['coding_goal']['detail']=event['text'][:4000]
-            if event.get('limited') and isinstance(self.job,CodingRun):
-                secrets=self.draft_secrets()
-                recent=self.continuation_activity()
-                previous=getattr(self.job,'resume_context',None) or {}
-                task=previous.get('task',self.job.prompt)
-                evidence='\n'.join(filter(None,[scrub(previous.get('evidence',''),secrets),scrub(recent,secrets),scrub(event['text'],secrets),self.continuation_steering(secrets),self.continuation_snapshot(secrets)]))
-                resume={'task':scrub(task,secrets)[:16000],'evidence':self.bounded_continuation_evidence(evidence),'images':list(self.job.images),'documents':scrub(copy.deepcopy(self.job.documents),secrets)};self.session['coding_resume']=resume
-                context={'task':plain(resume['task'])[:2048],'answer':plain(resume['evidence'])[-2048:]}
-                self.session['coding_context']=context;self.session.pop('coding_compaction',None)
-                self.session['coding_context_file_scope']=self.session.get('coding_file_scope','project')
+            if isinstance(self.job,CodingRun) and (event.get('limited') or event['status'] in ('failed','blocked')):
+                self.save_run_progress(event.get('progress'),event['text'])
             if event['status']=='completed' and isinstance(self.job,CodingRun):
                 self.session.pop('coding_resume',None)
+                self.session.pop('coding_progress',None)
                 secrets=self.draft_secrets()
+                from .code_progress import tail
+                progress='\n'.join(filter(None,[getattr(self,'_prior_progress',''),event.get('progress','')]))
+                if progress:self.session['coding_progress']=tail(context_text(scrub(progress,secrets)),20000)
                 original=(self.job.resume_context or {}).get('task',self.job.prompt)
                 context={'task':context_text(scrub(original,secrets)),'answer':context_text(event['text'])}
                 self.session['coding_context']=context;self.session.pop('coding_compaction',None)
