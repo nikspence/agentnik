@@ -182,7 +182,14 @@ class CodingLimitsDialog(QDialog):
         for key,(_,minimum,maximum) in FIELDS.items():
             box=QSpinBox();box.setRange(0 if key in UNLIMITED_FIELDS else minimum,maximum)
             if key in UNLIMITED_FIELDS:box.setSpecialValueText(self.tr('Unlimited'))
-            box.setValue(coding_limits(values)[key]);form.addRow(labels[key],box);self.fields[key]=box
+            box.setValue(coding_limits(values)[key]);self.fields[key]=box
+            if key=='turn_seconds':
+                row=QHBoxLayout();row.addWidget(box,1)
+                self.unlimited_run=QPushButton(self.tr('Set unlimited'))
+                self.unlimited_run.setAutoDefault(False)
+                self.unlimited_run.clicked.connect(lambda:self.fields['turn_seconds'].setValue(0))
+                row.addWidget(self.unlimited_run);form.addRow(labels[key],row)
+            else:form.addRow(labels[key],box)
         self.goal_fields={}
         for key,label in (('steps',self.tr('Goal steps')),('seconds',self.tr('Goal active time (seconds)'))):
             box=QSpinBox();box.setRange(GOAL_FIELDS[key][1],GOAL_FIELDS[key][2]);box.setSpecialValueText(self.tr('Unlimited'));box.setValue(goal_limits(goal_values)[key]);form.addRow(label,box);self.goal_fields[key]=box

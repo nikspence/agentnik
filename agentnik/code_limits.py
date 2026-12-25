@@ -5,7 +5,7 @@ FIELDS = {
     'rounds': (48, 1, 128),
     'requests': (50, 1, 256),
     'calls': (96, 1, 256),
-    'turn_seconds': (3600, 1, 7200),
+    'turn_seconds': (86_400, 1, 63_072_000),
     'shell_seconds': (1800, 1, 63_072_000),
     'model_seconds': (300, 10, 7200),
     'context_bytes': (16000000, 4096, 64000000),

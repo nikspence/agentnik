@@ -1841,7 +1841,14 @@ class TerminalRunTests(unittest.TestCase):
                 configure_code(store, ["limits", "shell_seconds", "86400"])
                 self.assertIn("shell_seconds: 86400", configure_code(store, ["limits"]))
                 configure_code(store, ["limits", "shell_seconds", "unlimited"])
-                self.assertEqual(store.config["settings"]["coding_limits"]["turn_seconds"],3600)
+                self.assertEqual(store.config["settings"]["coding_limits"]["turn_seconds"],86400)
+                for value,expected in (("7200",7200),("172800",172800),("63072000",63072000),("unlimited",0)):
+                    configure_code(store, ["limits", "turn_seconds", value])
+                    reopened=Store(directory)
+                    try:
+                        self.assertEqual(reopened.config["settings"]["coding_limits"]["turn_seconds"],expected)
+                    finally:
+                        reopened.db.close()
                 self.assertIn("shell_seconds: unlimited", configure_code(store, ["limits"]))
                 configure_code(store, ["limits", "model_seconds", "180"])
                 configure_code(store, ["limits", "context_bytes", "5000"])
