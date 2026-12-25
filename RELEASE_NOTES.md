@@ -1,18 +1,16 @@
-# Agentnik v0.13.8
+# Agentnik v0.13.9
 
-- **Faster typing in Chat and Code.** Draft saves are grouped while you type. Editing a prompt or receiving background Code activity updates just the affected History row, keeping typing and backspacing responsive with multiple tabs open.
-- **Automatic project downloads.** With Web enabled, `download_file` can save a public URL to a new project file without an approval prompt. Downloads stream to disk without a fixed size cap. Disk space, filesystem limits, timeouts and run deadlines still apply. Existing files are protected. The `http_request` tool and HTTP target controls have been removed.
-- **Image inspection.** When context is tight, `view_image` can release earlier image data while retaining text history, then send a labeled preview if the new image still exceeds the budget. Original files stay unchanged.
-- **Clearer tool errors.** `read_file` explains why a file could not be read and suggests next steps. `write_note` describes the 4,000-character limit and reports how much to shorten an oversized note.
-- **Model failures and token usage.** Code explains recognized provider errors and suggests recovery steps. Run summaries separate the last model request's token counts from cumulative usage, including usage reported on failed requests.
+- **Longer coding runs.** New runs default to 24 hours. In **Settings → Code and goal limits…**, choose **Set unlimited** to remove the run or goal step deadline. Existing saved limits stay in place. Separate model, shell and goal limits still apply.
+- **Automatic context compaction.** During a coding run, Code keeps the task, guidance, progress and recent exchanges when it trims older tool history. By default, compaction starts at an estimated 70% of the configured model window or 75% of the retained context byte budget. Set the connection's context limit to match your model.
+- **Resume after a failure.** Desktop Code saves progress during a run so you can continue with recent edits, plans and updates after a model error. For older failed runs, use **Coding context… → Recover last run** when available. Review the recovered activity and prompt before saving. Recovery covers only the latest recorded run and cannot restore missing attachments.
 
-[Coding guide](https://github.com/nikspence/agentnik/blob/v0.13.8/CODING_GUIDE.md)
+[Coding guide](https://github.com/nikspence/agentnik/blob/v0.13.9/CODING_GUIDE.md)
 
-Install either interface on Python 3.11 or newer:
+Both interfaces require Python 3.11 or newer.
 
 ```sh
-python -m pip install "agentnik[desktop]==0.13.8"
-python -m pip install "agentnik[terminal]==0.13.8"
+python -m pip install "agentnik[desktop]==0.13.9"
+python -m pip install "agentnik[terminal]==0.13.9"
 ```
 
-The unsigned Windows x64 ZIP includes both `Agentnik.exe` and `Agentnik-Terminal.exe`. Verify its SHA-256 sidecar, extract the complete archive, and keep the shared `_internal` directory next to both launchers. The terminal remains a preview. See the [terminal guide](https://github.com/nikspence/agentnik/blob/v0.13.8/TERMINAL_CODE.md).
+The unsigned Windows x64 ZIP includes both `Agentnik.exe` and `Agentnik-Terminal.exe`. Verify its SHA-256 sidecar, extract the complete archive, and keep the shared `_internal` directory next to both launchers. The terminal remains a preview. See the [terminal guide](https://github.com/nikspence/agentnik/blob/v0.13.9/TERMINAL_CODE.md).
