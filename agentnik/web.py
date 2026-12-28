@@ -141,6 +141,9 @@ def read_bounded(response,connection,runtime,allow_partial=False,*,byte_limit=No
     return PagePayload(data,size is not None and size>len(data)) if allow_partial else bytes(data)
 
 
+PAGE_TYPES=('text/html','application/xhtml+xml','text/plain')
+
+
 class PublicTransport:
     """No proxies, cookies, provider credentials, automatic redirects, or compression."""
     def request(self,url,runtime,body=None,headers=None,redirects=True):
@@ -155,6 +158,7 @@ class PublicTransport:
             c=PinnedConnection(url,addresses,runtime.timeout())
             p=urlsplit(url); path=p.path+('?' +p.query if p.query else '')
             request_headers={'Accept-Encoding':'identity','User-Agent':'Agentnik/'+__version__}
+            if body is None and redirects:request_headers['Accept']=', '.join(PAGE_TYPES)
             request_headers.update(headers or {})
             try:
                 c.request('POST' if body is not None else 'GET',path,body=body,headers=request_headers)
@@ -177,7 +181,7 @@ class PublicTransport:
                     raise EndpointError(r.status,json.dumps({'error':{'message':'Web service rejected the request'}}),r.getheader('Retry-After'))
                 ctype=r.getheader('Content-Type','').split(';')[0].strip().lower()
                 brave_json=(urlsplit(url).scheme=='https' and urlsplit(url).netloc=='api.search.brave.com' and urlsplit(url).path=='/res/v1/web/search' and not redirects)
-                allowed=('application/json',) if body is not None or brave_json else ('text/html','text/plain','application/xhtml+xml')
+                allowed=('application/json',) if body is not None or brave_json else PAGE_TYPES
                 # Ollama's search API can label its JSON payload as text/html.
                 # Permit that label only for this fixed POST endpoint; OllamaWeb
                 # still requires valid JSON and the expected results schema.

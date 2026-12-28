@@ -1966,6 +1966,7 @@ class ModelCoding(unittest.TestCase):
         from agentnik.web import FilteredPageError
         failures=[
             (core.EndpointError(404,'private response'), 'HTTP 404'),
+            (core.EndpointError(418,'private response'), 'Use another public source or local files'),
             (core.EndpointError(403,'private response'), 'Do not retry or bypass'),
             (FilteredPageError('private response'), 'Do not retry or bypass'),
             (ConnectionError('private response'), 'network or connection error'),
@@ -2004,6 +2005,29 @@ class ModelCoding(unittest.TestCase):
                 self.assertEqual(bodies[2]['messages'][-1]['tool_call_id'],'local')
                 self.assertNotIn('private response',json.dumps([bodies,events]))
                 self.assertTrue(any(feedback in e.get('text','') for e in events))
+
+    def test_418_skips_only_the_refused_page_and_suggests_search(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bodies=[];events=[]
+            urls=['https://example.com/a','https://example.com/b','https://example.com/a#details']
+            replies=[Wire(chat(calls=[call('web_fetch',{'url':url},str(i))],finish='tool_calls'),False)
+                     for i,url in enumerate(urls)]+[Wire(chat('Done'),False)]
+            def send(c,url,body,timeout):
+                bodies.append(json.loads(json.dumps(body)))
+                return replies.pop(0)
+            with patch('agentnik.code_agent.PublicWeb') as reader,patch('agentnik.page_fetch.provider_page') as provider,patch.object(core,'open_request',side_effect=send):
+                reader.return_value.fetch.side_effect=core.EndpointError(418,'private response')
+                CodingRun(dict(C,stream=False),directory,'Read both pages',web_enabled=True,
+                          web_backends=[{'id':'exa','kind':'exa','name':'Exa','key':'private-key'}],
+                          search_provider='managed').run(events.append)
+                self.assertEqual([c.args[0] for c in reader.return_value.fetch.call_args_list],urls[:2])
+                provider.assert_not_called()
+            self.assertEqual(events[-1]['status'],'completed')
+            errors=[json.loads(body['messages'][-1]['content'])['error'] for body in bodies[1:]]
+            self.assertEqual(len(errors),3)
+            self.assertTrue(all('HTTP 418' in e and 'web_search' in e for e in errors))
+            self.assertIn('Skipped',errors[-1])
+            self.assertNotIn('private response',json.dumps([bodies,events]))
 
     def test_keyless_fetch_only_exposes_no_search_tool(self):
         from agentnik.tools import Source

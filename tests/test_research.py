@@ -326,6 +326,8 @@ class TransportContracts(unittest.TestCase):
         with patch.object(socket,'getaddrinfo',return_value=PUBLIC),patch.object(web,'PinnedConnection',return_value=connection),self.assertRaises(LimitError):
             web.PublicTransport().request('https://example.com/',Runtime(limits=Limits(redirects=2)))
         self.assertEqual(connection.request.call_count,3)
+        for request in connection.request.call_args_list:
+            self.assertEqual(request.kwargs['headers']['Accept'],'text/html, application/xhtml+xml, text/plain')
 
     def test_large_public_pages_return_bounded_marked_partial_content(self):
         connection=MagicMock();connection.sock=None

@@ -685,6 +685,10 @@ REVIEWED_PROJECT_TOOLS = frozenset(('apply_patch', 'write_file', 'create_directo
     'delete_file', 'rename_file', 'move_file', 'rename_directory', 'move_directory'))
 
 
+class PageRefused(ResearchError):
+    """Safe feedback for a managed page request refused with HTTP 418."""
+
+
 class CodingRun:
     def __init__(self,connection,root,prompt,context=None,web_backends=None,limits=None,web_enabled=None,search_provider=None,skills=None,skill_pins=None,mcp_bridge=None,mcp_bridges=None,unsupported_subagent_roles=None,working_notes=None,project_memory=None,selected_track=None,images=None,documents=None,resume_context=None,goal=False,goal_budget=None,hosted_search=False,mcp_priority='first',git_author=None,image_config=None,vision_enabled=False,project_memory_read_only=False):
         from .code_artifacts import validate_notes, Artifacts
@@ -1041,6 +1045,22 @@ class CodingRun:
                 fetcher=PublicWeb(include_links=True)
                 service=OrderedSearch(self.web_backends) if self.search_provider in ('ollama','managed') else GoogleWeb() if self.search_provider=='google' else None
                 page_reader=PageFetcher(self.web_backends,direct=fetcher,allow_external=self.search_provider!='none',allow_filtered_fallback=False)
+                refused_pages=set()
+                def fetch_page(url,runtime):
+                    from .web import public_url
+                    target=public_url(url)
+                    if target in refused_pages:
+                        detail='Skipped a page previously refused in this run (HTTP 418).'
+                    else:
+                        try:return page_reader.fetch(url=url,runtime=runtime)
+                        except core.EndpointError as exc:
+                            if exc.status!=418:raise
+                        refused_pages.add(target)
+                        detail='The server refused this page request (HTTP 418). No page content was retrieved.'
+                    hint='Use another public source or local files.'
+                    if service and not search_access_blocked and not google_unavailable:
+                        hint='Use web_search for independent public sources. Treat search snippets as unverified.'
+                    raise PageRefused(detail+' Do not retry or bypass the refusal. '+hint)
                 search_fn=service.search if service else None
                 if service and self.search_provider=='google':
                     def search_fn(query,runtime):
@@ -1060,7 +1080,7 @@ class CodingRun:
                     if profile:
                         from .parallel_tools import ParallelTools,DEFINITIONS as PARALLEL_DEFINITIONS
                         parallel_tools=ParallelTools(profile['key'])
-                web_registry=Registry(search_fn,page_reader.fetch,extra_definitions=PARALLEL_DEFINITIONS if parallel_tools else (),extra_handler=parallel_tools.invoke if parallel_tools else None)
+                web_registry=Registry(search_fn,fetch_page,extra_definitions=PARALLEL_DEFINITIONS if parallel_tools else (),extra_handler=parallel_tools.invoke if parallel_tools else None)
                 available_tools.extend(d for d in DEFINITIONS if d.name=='web_fetch' or service)
                 if parallel_tools:available_tools.extend(PARALLEL_DEFINITIONS)
                 runtime.notify=lambda kind,detail:event('output',text='Web research: '+detail)
@@ -1957,6 +1977,8 @@ class CodingRun:
                             else:
                                 try:sources=runtime.wait(lambda:web_registry.handlers[call.name](runtime=runtime,**args));runtime.check()
                                 except (LimitError,InterruptedError):raise
+                                except PageRefused as exc:
+                                    sources=None;blocked=str(exc)
                                 except ResearchError as exc:
                                     if call.name=='web_search' and isinstance(exc,(AccessError,FilteredPageError)):
                                         search_access_blocked=True;sources=None
