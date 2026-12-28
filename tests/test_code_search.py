@@ -15,6 +15,43 @@ from test_routing import Wire
 
 
 class CodeSearch(unittest.TestCase):
+    def test_project_search_file_error_guides_model_to_single_file_search(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder,'PLAN.md').write_text('first milestone',encoding='utf-8')
+            args={'path':'PLAN.md','query':'milestone'}
+            events=[];bodies=[]
+            replies=[Wire(chat(calls=[call(tool,args,tool)],finish='tool_calls'),False)
+                     for tool in ('search_project','search_file')]+[Wire(chat('Done'),False)]
+            def send(c,url,body,timeout):
+                bodies.append(json.loads(json.dumps(body)))
+                return replies.pop(0)
+            with patch.object(core,'open_request',side_effect=send):
+                CodingRun(dict(C,stream=False),folder,'Find milestone').run(events.append)
+            self.assertEqual(events[-1]['status'],'completed')
+            error=json.loads(bodies[1]['messages'][-1]['content'])['error']
+            self.assertIn('search_file',error)
+            self.assertIn('directory',error)
+            self.assertNotIn('edit',error)
+            self.assertTrue(any(error in event.get('text','') for event in events))
+            self.assertIn('first milestone',bodies[2]['messages'][-1]['content'])
+
+    def test_search_errors_are_safe_and_specific(self):
+        from agentnik.project_tools import ProjectToolError
+        with tempfile.TemporaryDirectory() as folder:
+            files=ProjectFiles(folder)
+            for search in (files.search,files.search_project):
+                for query in ('','two\nlines','é'*129):
+                    with self.assertRaisesRegex(ProjectToolError,'single-line'):
+                        search('.',query)
+            with self.assertRaisesRegex(ProjectToolError,'not found'):
+                files.search_project('missing','text')
+            with self.assertRaisesRegex(ProjectToolError,'project-relative'):
+                files.search_project('..','text')
+            with patch('os.scandir',side_effect=PermissionError('private path')):
+                with self.assertRaisesRegex(ProjectToolError,'permissions') as caught:
+                    files.search_project('.','text')
+                self.assertNotIn('private path',str(caught.exception))
+
     def test_glob_component_semantics_and_project_paths(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'src'/'nested').mkdir(parents=True)

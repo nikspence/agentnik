@@ -227,7 +227,7 @@ TOOLS=[CodeTool('list_skill_resources','List bounded relative resource paths for
        CodeTool('run_tests','Propose a test command in project-relative working directory path; user approval is required unless the user enables shell commands without approval. format is auto, unittest, pytest, jest, or vitest. Returns bounded output and reported test counts/errors. Uses the same execution bounds as run_shell.',('path','command','format')),
        CodeTool('read_file',f'Read a complete UTF-8 project file up to {FULL_TEXT_BYTES:,} bytes. Read an existing file before write_file; use read_file_range for larger files or targeted patches.',('path',)),
        CodeTool('search_file','Find literal text in a UTF-8 project file. For a patch, follow up with read_file_range or read_file; search results do not count as a read.',('path','query')),
-       CodeTool('search_project','Search bounded project files under a relative directory for literal text. Results may be incomplete; read files before editing.',('path','query')),
+       CodeTool('search_project','Search for literal text under a project-relative directory. Use "." for the project root or search_file for one file. Results may be incomplete; read files before editing.',('path','query')),
        CodeTool('write_file','Write full UTF-8 content to one project file. Existing files must be read first; concurrent changes block the edit.',('path','content')),
        CodeTool('delete_file','Delete one regular project file, including binary or large files, subject to metadata conflict checks. No directories or protected paths.',('path',)),
        CodeTool('create_directory','Create one project directory with an existing parent.',('path',)),
@@ -348,9 +348,15 @@ class ProjectFiles:
             entries.append(item.name+('/' if item.is_dir() else ''))
         return sorted(entries)
 
+    @staticmethod
+    def _check_search_query(query):
+        try:valid=isinstance(query,str) and 0<len(query.encode('utf-8'))<=256 and '\n' not in query and '\r' not in query
+        except UnicodeEncodeError:valid=False
+        if not valid:
+            raise ProjectToolError('Search requires a nonempty single-line query of at most 256 UTF-8 bytes.')
+
     def search(self,relative,query):
-        if not isinstance(query,str) or not query or len(query.encode('utf-8'))>256 or '\n' in query or '\r' in query:
-            raise ValueError('Search requires a single-line query of at most 256 bytes')
+        self._check_search_query(query)
         lines=self.read(relative,remember=False).splitlines();matches=[];size=0;truncated=False
         for number,line in enumerate(lines,1):
             if query not in line:continue
@@ -361,10 +367,22 @@ class ProjectFiles:
         return {'matches':matches,'truncated':truncated}
 
     def search_project(self,relative,query,check=lambda:None):
-        if not isinstance(query,str) or not query or len(query.encode('utf-8'))>256 or '\n' in query or '\r' in query:
-            raise ValueError('Search requires a single-line query of at most 256 bytes')
-        root=self.path(relative)
-        if not root.is_dir():raise ValueError('Directory is unavailable')
+        self._check_search_query(query)
+        try:
+            root=self.path(relative)
+            mode=root.stat().st_mode
+        except (ValueError,RuntimeError):
+            raise ProjectToolError('search_project requires an allowed project-relative directory. Use "." for the project root.') from None
+        except (FileNotFoundError,NotADirectoryError):
+            raise ProjectToolError('Search directory not found. Use list_files to locate it or "." for the project root.') from None
+        except PermissionError:
+            raise ProjectToolError('Cannot search this directory with the current permissions.') from None
+        except OSError:
+            raise ProjectToolError('Cannot access the search directory. Check that it is still available.') from None
+        if stat.S_ISREG(mode):
+            raise ProjectToolError('search_project received a file. Use search_file with the same path and query, or pass a directory such as "." to search_project.')
+        if not stat.S_ISDIR(mode):
+            raise ProjectToolError('search_project requires a directory. Use "." for the project root.')
         pending=[(root,0)];entries=0;scanned=0;total_bytes=0;matches=[];result_bytes=0;incomplete=False;stop=False
         while pending:
             check();directory,depth=pending.pop()
@@ -394,7 +412,10 @@ class ProjectFiles:
                                 if stop or len(matches)>=40 or result_bytes>=8000:incomplete=True;pending.clear();break
                         except (OSError,ValueError,UnicodeError):incomplete=True
                     if entries>500:pending.clear()
-            except OSError:incomplete=True
+            except OSError:
+                if directory==root:
+                    raise ProjectToolError('Cannot list the search directory. Check its availability and permissions.') from None
+                incomplete=True
         return {'matches':matches,'files_scanned':scanned,'incomplete':incomplete}
 
     def proposal(self,relative,content):
